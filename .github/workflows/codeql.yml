@@ -8,7 +8,9 @@ on:
     - cron: '0 3 * * 1'
 
 env:
-  QT_VERSION: '6.10.3'
+  QT_VERSION: '6.12.1'
+  # the same aqtinstall as build.yml (3.3.0 cannot install Qt 6.11+)
+  AQT_SOURCE: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
 
 jobs:
   analyze:
@@ -33,11 +35,13 @@ jobs:
           target: 'desktop'
           arch: 'linux_gcc_64'
           modules: 'qtmultimedia'
+          aqtsource: ${{ env.AQT_SOURCE }}
 
       - name: Install build dependencies
         run: |
           sudo apt update
-          sudo apt -y install build-essential cmake libgl1-mesa-dev
+          # Qt Multimedia 6.11+ links libva (VA-API)
+          sudo apt -y install build-essential cmake libgl1-mesa-dev libva2 libva-drm2
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
