@@ -12,7 +12,11 @@ on:
   workflow_dispatch:
 
 env:
-  QT_VERSION: '6.10.3'
+  QT_VERSION: '6.12.1'
+  # aqtinstall 3.3.0, the last release, cannot read the repository layout of
+  # Qt 6.11 and later: install-qt-action takes aqtinstall from this commit of
+  # its master branch instead (docker/qt612.Dockerfile uses the same one).
+  AQT_SOURCE: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
 
 jobs:
   build_windows:
@@ -29,6 +33,7 @@ jobs:
           target: 'desktop'
           arch: 'win64_msvc2022_64'
           modules: 'qtmultimedia'
+          aqtsource: ${{ env.AQT_SOURCE }}
       - name: Build Rclone Browser
         run: |
           mkdir build
@@ -53,7 +58,7 @@ jobs:
     name: Windows Build (ARM64)
     # Build natively on an ARM64 runner. Cross-compiling ARM64 from an x64 host
     # needs the win64_msvc2022_arm64_cross_compiled kit, which aqtinstall 3.3.0
-    # (the latest release) cannot patch for Qt 6.10.x.
+    # could not patch for Qt 6.10.x; the native kit needs no patching.
     runs-on: windows-11-arm
 
     steps:
@@ -66,6 +71,7 @@ jobs:
           target: 'desktop'
           arch: 'win64_msvc2022_arm64'
           modules: 'qtmultimedia'
+          aqtsource: ${{ env.AQT_SOURCE }}
       - name: Build Rclone Browser
         shell: pwsh
         run: |
@@ -88,12 +94,30 @@ jobs:
           path: build\build\Release\*
           
   build_linux:
-    name: Linux Build (AppImage)
+    name: Linux Build (AppImage, ${{ matrix.arch }})
     # Build on an older LTS than the Qt 6 minimum requires to keep the
     # resulting AppImage's glibc/libstdc++ dependency as low as practical.
     # ubuntu-22.04 is the oldest GitHub-hosted image that still satisfies
-    # Qt 6.10's toolchain requirements.
-    runs-on: ubuntu-22.04
+    # Qt 6.12's toolchain requirements (its preinstalled CMake is newer than
+    # the 3.25 Qt needs; apt's 3.22 comes later on PATH); ubuntu-22.04-arm is
+    # its ARM64 twin.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            qt_host: linux
+            qt_arch: linux_gcc_64
+            rclone_arch: amd64
+            artifact: linux
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            qt_host: linux_arm64
+            qt_arch: linux_gcc_arm64
+            rclone_arch: arm64
+            artifact: linux-arm64
 
     steps:
       - uses: actions/checkout@v7
@@ -102,10 +126,11 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
-          host: 'linux'
+          host: ${{ matrix.qt_host }}
           target: 'desktop'
-          arch: 'linux_gcc_64'
+          arch: ${{ matrix.qt_arch }}
           modules: 'qtmultimedia'
+          aqtsource: ${{ env.AQT_SOURCE }}
 
       - name: Install build and runtime dependencies
         run: |
@@ -115,17 +140,20 @@ jobs:
             libgl1-mesa-dev \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
-            libxcb-xinerama0 libxcb-xkb1
+            libxcb-xinerama0 libxcb-xkb1 \
+            libva2 libva-drm2
+          # Qt Multimedia 6.11+ links libva (VA-API); the AppImage bundles it
+          cmake --version
 
       - name: Download linuxdeploy AppImage tools
         run: |
           mkdir -p "$HOME/linuxdeploy"
-          curl -L -o "$HOME/linuxdeploy/linuxdeploy" \
-            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          curl -L -o "$HOME/linuxdeploy/linuxdeploy-plugin-qt" \
-            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
-          curl -L -o "$HOME/linuxdeploy/linuxdeploy-plugin-appimage" \
-            https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+          curl -fL -o "$HOME/linuxdeploy/linuxdeploy" \
+            "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.arch }}.AppImage"
+          curl -fL -o "$HOME/linuxdeploy/linuxdeploy-plugin-qt" \
+            "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${{ matrix.arch }}.AppImage"
+          curl -fL -o "$HOME/linuxdeploy/linuxdeploy-plugin-appimage" \
+            "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-${{ matrix.arch }}.AppImage"
           # linuxdeploy expects its own executable, and its plugins, to be
           # found under these exact names on PATH - the .AppImage suffix
           # in the release asset names must not survive the download.
@@ -135,9 +163,9 @@ jobs:
       - name: Download rclone for the e2e tests
         run: |
           set -euo pipefail
-          RCLONE_VERSION=v1.75.2
+          RCLONE_VERSION=v1.76.0
           BASE_URL="https://downloads.rclone.org/${RCLONE_VERSION}"
-          ZIP="rclone-${RCLONE_VERSION}-linux-amd64.zip"
+          ZIP="rclone-${RCLONE_VERSION}-linux-${{ matrix.rclone_arch }}.zip"
           mkdir -p "$RUNNER_TEMP/rclone-download" "$RUNNER_TEMP/rclone"
           cd "$RUNNER_TEMP/rclone-download"
           curl -fsSL -O "${BASE_URL}/${ZIP}"
@@ -147,7 +175,7 @@ jobs:
           test "$(printf '%s\n' "$EXPECTED" | wc -l)" -eq 1
           test -n "$EXPECTED"
           echo "${EXPECTED}  ${ZIP}" | sha256sum -c -
-          unzip -q -j "$ZIP" "rclone-${RCLONE_VERSION}-linux-amd64/rclone" -d "$RUNNER_TEMP/rclone"
+          unzip -q -j "$ZIP" "rclone-${RCLONE_VERSION}-linux-${{ matrix.rclone_arch }}/rclone" -d "$RUNNER_TEMP/rclone"
           chmod +x "$RUNNER_TEMP/rclone/rclone"
           "$RUNNER_TEMP/rclone/rclone" version
 
@@ -183,11 +211,11 @@ jobs:
             --output appimage
 
           mkdir -p build/build
-          mv ./*.AppImage "build/build/rclone-browser-${VERSION}-linux-x86_64.AppImage"
+          mv ./*.AppImage "build/build/rclone-browser-${VERSION}-linux-${{ matrix.arch }}.AppImage"
 
       - uses: actions/upload-artifact@v7
         with:
-         name: linux
+         name: ${{ matrix.artifact }}
          path: build/build/*.AppImage
          
   build_macos:
@@ -205,6 +233,7 @@ jobs:
           target: 'desktop'
           arch: 'clang_64'
           modules: 'qtmultimedia'
+          aqtsource: ${{ env.AQT_SOURCE }}
       - name: Build Rclone Browser
         run: |
           mkdir build
@@ -384,7 +413,7 @@ jobs:
           for i in *; do
             case "$i" in
               # already single-file packages: publish them as they are
-              macos-arm64|linux) mv "$i"/* /tmp/release/ ;;
+              macos-arm64|linux|linux-arm64) mv "$i"/* /tmp/release/ ;;
               *) zip -r -0 "/tmp/release/$i.zip" "$i" ;;
             esac
           done

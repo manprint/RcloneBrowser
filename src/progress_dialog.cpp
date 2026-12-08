@@ -1,4 +1,5 @@
 #include "progress_dialog.h"
+#include "output_redaction.h"
 #include "utils.h"
 
 ProgressDialog::ProgressDialog(const QString &title, const QString &operation,
@@ -179,7 +180,7 @@ ProgressDialog::ProgressDialog(const QString &title, const QString &operation,
     if (trim) {
       output = output.trimmed();
     }
-    ui.output->appendPlainText(output);
+    ui.output->appendPlainText(redactOutput(output));
 
     emit outputAvailable(output);
   });
@@ -188,7 +189,7 @@ ProgressDialog::ProgressDialog(const QString &title, const QString &operation,
     // stderr is not part of readyRead() (stdout channel) in this mode
     QObject::connect(process, &QProcess::readyReadStandardError, this, [=]() {
       ui.output->appendPlainText(
-          QString::fromUtf8(process->readAllStandardError()));
+          redactOutput(QString::fromUtf8(process->readAllStandardError())));
     });
   }
 
@@ -196,11 +197,31 @@ ProgressDialog::ProgressDialog(const QString &title, const QString &operation,
   process->start(QIODevice::ReadOnly);
 }
 
-ProgressDialog::~ProgressDialog() {}
+ProgressDialog::~ProgressDialog() {
+  // A process of this dialog that still runs (the dialog was closed while it
+  // ran) is stopped here, while the dialog is whole: its own destructor would
+  // wait for it and deliver finished() to this half-destroyed dialog and to
+  // the handlers that use the dialog's other children (Export's file).
+  for (QProcess *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) {
+    p->disconnect();
+    if (p->state() != QProcess::NotRunning) {
+      p->kill();
+      p->waitForFinished(2000);
+    }
+  }
+}
 
 void ProgressDialog::expand() { ui.buttonShowOutput->setChecked(true); }
 
 void ProgressDialog::allowToClose() { ui.buttonBox->setEnabled(true); }
+
+void ProgressDialog::deleteWhenClosed(QProcess *process) {
+  if (process) {
+    process->setParent(this);
+  }
+  // Cancel kills a running process first; deleting it then does not wait
+  QObject::connect(this, &QDialog::finished, this, &QObject::deleteLater);
+}
 //
 // QString ProgressDialog::getOutput() const
 //{

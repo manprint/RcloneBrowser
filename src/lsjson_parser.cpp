@@ -45,6 +45,7 @@ std::optional<ListEntry> lsjsonEntryFromObject(const QJsonObject &o) {
     e.modTime = parseRfc3339(modV.toString());
   }
   e.mimeType = o.value(QStringLiteral("MimeType")).toString();
+  e.tier = o.value(QStringLiteral("Tier")).toString();
   return e;
 }
 

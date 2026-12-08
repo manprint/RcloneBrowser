@@ -91,3 +91,23 @@ QString formatPercent(qint64 part, qint64 total) {
   }
   return QString::number(qBound(qint64(0), pct, qint64(100))) + QLatin1Char('%');
 }
+
+QString startFinishHtml(const QDateTime &start, const QDateTime &finish,
+                        JobOutcome outcome) {
+  const QLocale english(QLocale::English);
+  const QString format = QStringLiteral("ddd, dd/MMM/yyyy HH:mm:ss t");
+  const QString started =
+      QStringLiteral("<span style=\"color:green;\">Started:&nbsp;&nbsp;") +
+      english.toString(start, format).toHtmlEscaped() +
+      QStringLiteral("</span>");
+  QString finished = QStringLiteral("Finished:&nbsp;&nbsp;") +
+                     english.toString(finish, format).toHtmlEscaped();
+  if (outcome == JobOutcome::Ok) {
+    finished = QStringLiteral("<span style=\"color:green;\">") + finished +
+               QStringLiteral("</span>");
+  } else if (outcome == JobOutcome::Failed) {
+    finished = QStringLiteral("<span style=\"color:red;\">") + finished +
+               QStringLiteral("</span>");
+  }
+  return started + QString(8, QChar(0x00a0)) + finished;
+}

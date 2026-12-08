@@ -1,8 +1,11 @@
 #include "mount_widget.h"
 #include "command_line.h"
 #include "global.h"
+#include "job_log.h"
 #include "mount_launch.h"
+#include "output_redaction.h"
 #include "rclone_process.h"
+#include "rclone_format.h"
 #include "utils.h"
 
 MountWidget::MountWidget(QProcess *process, const QString &remote,
@@ -16,6 +19,8 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
 
   mUniqueID = uniqueID;
   mScriptProcess = new QProcess(this);
+  // the script's errors are shown too (only its stdout used to be read)
+  mScriptProcess->setProcessChannelMode(QProcess::MergedChannels);
 
   // args carry no rc credentials (I-5): they travel in the environment
   mCommand = commandLineForClipboard(QDir::toNativeSeparators(GetRclone()), args,
@@ -133,7 +138,7 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
 
     while (mScriptProcess->canReadLine()) {
       line = mScriptProcess->readLine().trimmed();
-      ui.sOutput->appendPlainText(line);
+      appendOutput(line, true);
     }
   });
 
@@ -157,6 +162,12 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
           &QProcess::finished),
       this, [=](int status, QProcess::ExitStatus) {
         mScriptRunning = false;
+        // a last line without a newline is never a whole line for readLine
+        const QString rest =
+            QString::fromUtf8(mScriptProcess->readAll()).trimmed();
+        if (!rest.isEmpty()) {
+          appendOutput(rest, true);
+        }
         if (status == 0) {
 
           if (iconsColour == "white") {
@@ -256,7 +267,7 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
 
     while (mProcess->canReadLine()) {
       line = mProcess->readLine().trimmed();
-      ui.output->appendPlainText(line);
+      appendOutput(line, false);
       // we capture RC port here from rclone output
       if (rx.match(line).hasMatch()) {
         // the URL as printed by rclone (it binds the --rc-addr host as given)
@@ -303,6 +314,11 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
   // the end of the mount, from finished() or from an rclone that could not
   // start, which emits no finished() (the mount stayed "Mounted")
   auto onMountEnd = [=](int status, QProcess::ExitStatus) {
+        // a last line without a newline is never a whole line for readLine
+        const QString rest = QString::fromUtf8(mProcess->readAll()).trimmed();
+        if (!rest.isEmpty()) {
+          appendOutput(rest, false);
+        }
         mProcess->deleteLater();
         isRunning = false;
         ui.refreshCache->setEnabled(false);
@@ -352,6 +368,17 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
 
         mFinishDateTime = QDateTime::currentDateTime();
         updateStartFinishInfo();
+        if (mLogFile && mLogFile->isOpen()) {
+          mLogFile->write(
+              (jobLogTrailer(QStringLiteral("%1 (exit code %2)")
+                                 .arg(status == 0 ? QStringLiteral("Finished")
+                                                  : QStringLiteral("Error"))
+                                 .arg(status),
+                             mFinishDateTime) +
+               QLatin1Char('\n'))
+                  .toUtf8());
+          mLogFile->close();
+        }
         emit finished();
       };
   QObject::connect(
@@ -364,7 +391,7 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
       mProcess, &QProcess::errorOccurred, this,
       [=](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart && isRunning) {
-          ui.output->appendPlainText(mProcess->errorString());
+          appendOutput(mProcess->errorString(), false);
           onMountEnd(-1, QProcess::CrashExit);
         }
       },
@@ -459,19 +486,47 @@ void MountWidget::setRcCredentials(const RcCredentials &creds,
   mRcEnabled = rcEnabled;
 }
 
+void MountWidget::setJobLog(QFile *file) {
+  delete mLogFile;
+  mLogFile = file;
+  if (mLogFile) {
+    mLogFile->setParent(this);
+  }
+}
+
+void MountWidget::noteLogProblem(const QString &error) {
+  ui.output->appendPlainText(QStringLiteral("Cannot write the job log: ") +
+                             error);
+}
+
+void MountWidget::appendOutput(const QString &rawLine, bool script) {
+  // rclone echoes the rc login it reads from the environment at -vv, and the
+  // script gets it as $3 and $4
+  const QString line =
+      redactOutput(rawLine, {mRcCredentials.user, mRcCredentials.pass});
+  (script ? ui.sOutput : ui.output)->appendPlainText(line);
+  if (mLogFile && mLogFile->isOpen()) {
+    mLogFile->write(
+        ((script ? QStringLiteral("[script] ") : QString()) + line +
+         QLatin1Char('\n'))
+            .toUtf8());
+    mLogFile->flush();
+  }
+}
+
 QString MountWidget::getUniqueID() { return mUniqueID; }
 QString MountWidget::getUnmountingError() { return mUnmountingError; }
 QDateTime MountWidget::getStartDateTime() { return mStartDateTime; }
 
 void MountWidget::updateStartFinishInfo() {
-
+  JobOutcome outcome = JobOutcome::Running;
+  if (mStatus == "1_zmount_finished") {
+    outcome = JobOutcome::Ok;
+  } else if (mStatus == "1_zmount_error") {
+    outcome = JobOutcome::Failed;
+  }
   ui.le_StartFinishInfo->setText(
-      "Started:   " +
-      QLocale(QLocale::English)
-          .toString(mStartDateTime, "ddd, dd/MMM/yyyy HH:mm:ss t") +
-      "              " + "Finished:  " +
-      QLocale(QLocale::English)
-          .toString(mFinishDateTime, "ddd, dd/MMM/yyyy HH:mm:ss t"));
+      startFinishHtml(mStartDateTime, mFinishDateTime, outcome));
 }
 
 QString MountWidget::getStatus() { return mStatus; }

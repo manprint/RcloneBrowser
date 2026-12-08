@@ -1573,6 +1573,65 @@
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="groupBox_jobLogs">
+         <property name="title">
+          <string>Job logs</string>
+         </property>
+         <layout class="QHBoxLayout" name="horizontalLayout_jobLogs">
+          <item>
+           <widget class="QCheckBox" name="cb_jobLogs">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Every transfer and mount writes its output to a file of its own in the logs folder, credentials masked. A --log-file option of a transfer still writes to that file instead.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="text">
+             <string>Save the output of every transfer and mount</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="label_jobLogsKeepDays">
+            <property name="text">
+             <string>Delete after (days):</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QSpinBox" name="sb_jobLogsKeepDays">
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Log files older than this are deleted when Rclone Browser starts. 0 keeps them all.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+            <property name="maximum">
+             <number>3650</number>
+            </property>
+            <property name="value">
+             <number>30</number>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="pb_openJobLogs">
+            <property name="text">
+             <string>Open folder</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="horizontalSpacer_jobLogs">
+            <property name="orientation">
+             <enum>Qt::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>40</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <spacer name="verticalSpacer_11">
          <property name="orientation">
           <enum>Qt::Vertical</enum>

@@ -206,6 +206,21 @@ private slots:
     QCOMPARE(p.skipped, 1);
   }
 
+  // T-LSJ-TIER: the storage class of a bucket object (rclone's "Tier"), as
+  // `rclone lsjson` and rc operations/list print it for S3, Azure Blob, GCS.
+  void T_LSJ_TIER() {
+    const std::optional<ListEntry> glacier = parseLsjsonLine(
+        R"({"Path":"a.bin","Name":"a.bin","Size":3,"MimeType":"",)"
+        R"("ModTime":"2026-10-21T17:19:56.651+02:00","IsDir":false,)"
+        R"("Tier":"GLACIER"},)");
+    QVERIFY(glacier.has_value());
+    QCOMPARE(glacier->tier, QStringLiteral("GLACIER"));
+    const std::optional<ListEntry> none =
+        parseLsjsonLine(R"({"Path":"d","Name":"d","Size":-1,"IsDir":true})");
+    QVERIFY(none.has_value());
+    QVERIFY(none->tier.isEmpty());
+  }
+
   // T-LSJ-MODTEXT
   void T_LSJ_MODTEXT() {
     const QTimeZone utc(QByteArray("UTC"));

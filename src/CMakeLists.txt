@@ -87,6 +87,9 @@ set(OTHER
   path_entry.h
   list_filter.h
   upload_headers.h
+  output_redaction.h
+  backend_features.h
+  job_log.h
   remote_icons.h
   remote_list_layout.h
   rclone_process.h
@@ -148,6 +151,9 @@ set(SOURCE
   path_entry.cpp
   list_filter.cpp
   upload_headers.cpp
+  output_redaction.cpp
+  backend_features.cpp
+  job_log.cpp
   remote_icons.cpp
   remote_list_layout.cpp
   url_upload_dialog.cpp

@@ -40,6 +40,9 @@ struct Item {
   QDir path;
   QString modified;
   qint64 size = -1; // -1 = unknown (folders, backends without sizes)
+  // the storage class of a file (rclone's "Tier": S3 STANDARD, GLACIER,
+  // Azure Hot, ...); empty for folders and backends without one
+  QString tier;
 
   QVector<Item *> childs;
 };
@@ -103,6 +106,9 @@ signals:
   void drop(const QDir &path, const QModelIndex &parent);
   // an rc listing failed because the rclone config is encrypted and locked
   void configLocked();
+  // the first listed file with a storage class (Tier): the view shows the
+  // Tier column, hidden until then
+  void tierSeen();
 
 private:
   Item *mRoot;
@@ -121,6 +127,7 @@ private:
   QFont mFixedFont;
 
   int mSortColumn = 0;
+  bool mTierSeen = false;
   Qt::SortOrder mSortOrder = Qt::AscendingOrder;
 
   QMutex mRcloneLsProcessCountMutex;

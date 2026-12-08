@@ -21,6 +21,13 @@ public:
   // The credentials the mount process got through its environment (I-5) and
   // whether it runs with --rc. Call before the mount prints its rc endpoint.
   void setRcCredentials(const RcCredentials &creds, bool rcEnabled);
+  // Takes an open job log (job_log.h): the output of rclone and of the
+  // post-mount script go to it too. Call before the process starts.
+  void setJobLog(QFile *file);
+  // Tells the user that the job log could not be written.
+  void noteLogProblem(const QString &error);
+  // The command of the mount as the user would type it in the native shell.
+  QString command() const { return mCommand; }
 
 public slots:
   void cancel();
@@ -59,6 +66,10 @@ private:
   QDateTime mStartDateTime = QDateTime::currentDateTime();
   QDateTime mFinishDateTime;
   void updateStartFinishInfo();
+  // shows a line of rclone's (or, with script, the script's) output, without
+  // the rc credentials, and writes it to the job log
+  void appendOutput(const QString &line, bool script);
+  QFile *mLogFile = nullptr;
   // the unmount failed with `code` (exit status of umount/fusermount, or an
   // rc error on Windows)
   void showUnmountFailed(const QString &code);

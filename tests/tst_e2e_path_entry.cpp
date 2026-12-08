@@ -68,8 +68,8 @@ bool iconsSettled(ItemModel *model) {
 // runs while `icons` (declared before it in the test) is still alive: it waits
 // until no listing runs, then deletes the widget.
 struct WidgetGuard {
-  explicit WidgetGuard(IconCache *icons) {
-    w = new RemoteWidget(icons, "loc", "local", nullptr);
+  explicit WidgetGuard(IconCache *icons, const QString &type = "local") {
+    w = new RemoteWidget(icons, "loc", type, nullptr);
     w->show();
     path = w->findChild<QLineEdit *>("path");
     go = w->findChild<QToolButton *>("goPath");
@@ -358,6 +358,78 @@ private slots:
              Item::Unknown);
     QCOMPARE(global.rcloneLsProcessCount, listsBefore);
     delete ia;
+  }
+
+  // T-E2E-PATH-PRELOAD-GONE: preemptive loading queues the subfolders of an
+  // expanded folder and lists a few of them every 300 ms. A refresh that no
+  // longer lists them frees their items: the queue used to keep their indexes
+  // and the next round read the freed items (a crash, or a use after free in
+  // the ASan build).
+  void T_E2E_PATH_PRELOAD_GONE() {
+    auto settings = GetSettings();
+    const QVariant oldPreemptive = settings->value("Settings/preemptiveLoading");
+    const QVariant oldLevel = settings->value("Settings/preemptiveLoadingLevel");
+    settings->setValue("Settings/preemptiveLoading", true);
+    settings->setValue("Settings/preemptiveLoadingLevel", 0);
+    // the default root "loc:" is the current folder: keep it small
+    const QString oldCwd = QDir::currentPath();
+    const QString empty = mDir.filePath("cwd");
+    QVERIFY(QDir().mkpath(empty));
+    QVERIFY(QDir::setCurrent(empty));
+    const auto restore = qScopeGuard([&]() {
+      QDir::setCurrent(oldCwd);
+      settings->setValue("Settings/preemptiveLoading", oldPreemptive);
+      settings->setValue("Settings/preemptiveLoadingLevel", oldLevel);
+    });
+
+    const QString top = mDir.filePath("preload");
+    const QString big = QDir(top).filePath("big");
+    const int count = 150;
+    for (int i = 0; i < count; ++i) {
+      QVERIFY(QDir().mkpath(QDir(big).filePath(QString("d%1").arg(i))));
+    }
+
+    IconCache icons;
+    // not "local": a local tab does no preemptive loading
+    WidgetGuard g(&icons, "alias");
+    QVERIFY(g.ok());
+    g.goTo(top);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        hasChildNamed(g.model, rootsOf(g.model, top).value(0), "big"), 20000);
+    const QModelIndex root = rootsOf(g.model, top).value(0);
+    const QModelIndex bigIndex = g.model->index(0, 0, root);
+    QCOMPARE(g.model->data(bigIndex, Qt::DisplayRole).toString(), "big");
+
+    g.tree->expand(root);
+    g.tree->expand(bigIndex);
+
+    // the queue is being worked off: some subfolders listed, most still not
+    const auto started = [&]() {
+      if (itemOf(bigIndex)->state != Item::Ready) {
+        return false;
+      }
+      int unknown = 0;
+      int other = 0;
+      for (const Item *c : itemOf(bigIndex)->childs) {
+        (c->state == Item::Unknown ? unknown : other)++;
+      }
+      return other > 0 && unknown > count / 2;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(started(), 20000);
+
+    // the subfolders go away, and the refresh takes them out of the tree
+    for (int i = 0; i < count; ++i) {
+      QVERIFY(QDir(QDir(big).filePath(QString("d%1").arg(i))).removeRecursively());
+    }
+    g.model->refresh(bigIndex);
+    QTRY_VERIFY_WITH_TIMEOUT(itemOf(bigIndex)->state == Item::Ready &&
+                                 g.model->rowCount(bigIndex) == 0,
+                             20000);
+
+    // several rounds of the processor (300 ms each) over the old queue
+    QTest::qWait(1500);
+    QVERIFY(g.settle());
+    QCOMPARE(g.model->rowCount(bigIndex), 0);
   }
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backend_features.h"
 #include "item_model.h"
 #include "pch.h"
 #include "ui_remote_widget.h"
@@ -102,12 +103,28 @@ private:
   int mMaxRcloneLsProcessCount = 10;
 
   // two indexes to refresh after move
-  QModelIndex mSrcIndex;
-  QModelIndex mDestIndex;
+  // persistent: they are read again while the source folder is listed
+  QPersistentModelIndex mSrcIndex;
+  QPersistentModelIndex mDestIndex;
 
   void clearPreemptiveQueues();
+  // blanks the queued indexes in or under rows that are about to be removed
+  // (their items are freed with the rows); the processor drops the blanks
+  void forgetRemovedRows(const QModelIndex &parent, int first, int last);
+  void dropForgottenIndexes();
 
   // actionServe: one folder selected and a Running daemon
   void updateServeAction();
   QString mServeToolTip, mServeStatusTip;
+
+  // what the backend can do (backend_features.h); every action stays on
+  // until rclone answered, and when it could not
+  std::optional<BackendFeatures> mFeatures;
+  // Dedupe is offered: Google Drive, or a backend with duplicate names
+  bool mCanDedupe = false;
+  QMenu *mToolsMenu = nullptr;
+  // turns off Public link, About and Cleanup when the backend has not got
+  // them; run after every selection change has set the actions
+  void applyBackendFeatures();
+  void setBackendFeatures(const std::optional<BackendFeatures> &features);
 };

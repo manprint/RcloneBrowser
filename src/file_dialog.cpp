@@ -257,24 +257,17 @@ FileDialog::FileDialog(bool isDownload) : QFileDialog() {
     //   urls << QUrl::fromLocalFile(
     //       QStandardPaths::standardLocations(QStandardPaths::HomeLocation).first());
 
-    urls << QUrl::fromLocalFile(
-        QStandardPaths::standardLocations(QStandardPaths::DocumentsLocation)
-            .first());
-    urls << QUrl::fromLocalFile(
-        QStandardPaths::standardLocations(QStandardPaths::DownloadLocation)
-            .first());
-    urls << QUrl::fromLocalFile(
-        QStandardPaths::standardLocations(QStandardPaths::DesktopLocation)
-            .first());
-    urls << QUrl::fromLocalFile(
-        QStandardPaths::standardLocations(QStandardPaths::PicturesLocation)
-            .first());
-    urls << QUrl::fromLocalFile(
-        QStandardPaths::standardLocations(QStandardPaths::MoviesLocation)
-            .first());
-    urls << QUrl::fromLocalFile(
-        QStandardPaths::standardLocations(QStandardPaths::MusicLocation)
-            .first());
+    // standardLocations() may be empty (no home, a sandbox): first() on it
+    // was undefined behaviour
+    for (const QStandardPaths::StandardLocation location :
+         {QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation,
+          QStandardPaths::DesktopLocation, QStandardPaths::PicturesLocation,
+          QStandardPaths::MoviesLocation, QStandardPaths::MusicLocation}) {
+      const QStringList paths = QStandardPaths::standardLocations(location);
+      if (!paths.isEmpty()) {
+        urls << QUrl::fromLocalFile(paths.first());
+      }
+    }
 
     // add also default Download and Upload directories
     QString default_folder;

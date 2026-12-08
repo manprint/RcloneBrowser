@@ -31,6 +31,8 @@ public:
   bool getStartMinimisedToTray() const;
   bool getNotifyFinishedTransfers() const;
   bool getSoundNotif() const;
+  bool getJobLogs() const;
+  int getJobLogsKeepDays() const;
 
   bool getHideTasksTab() const;
   bool getHideQueueTab() const;

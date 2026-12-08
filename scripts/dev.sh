@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Local Docker dev environment: build, test, e2e and smoke-run without network.
-# Usage: scripts/dev.sh <command> [qt64|qt610] [-- <ctest args>]
+# Usage: scripts/dev.sh <command> [qt64|qt610|qt612] [-- <ctest args>]
 set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/dev.sh <command> [qt64|qt610] [-- <ctest args>]
+Usage: scripts/dev.sh <command> [qt64|qt610|qt612] [-- <ctest args>]
 
 Commands:
   image     build the Docker image (NEEDS NETWORK; never run it offline)
@@ -18,7 +18,8 @@ Commands:
   fixtures  record rclone fixtures with scripts/record-fixtures.sh
   shell     interactive bash in the container
 
-Flavors: qt64 (default, image rb-build:24.04), qt610 (image rb-build:qt610).
+Flavors: qt64 (default, image rb-build:24.04), qt610 (image rb-build:qt610),
+         qt612 (image rb-build:qt612, the Qt of the CI builds).
 Environment: RB_RCLONE = host rclone binary (default: command -v rclone), >= 1.75.
 Environment: RB_RCLONE_WEBUI = rclone webui fork binary for the webui e2e tests (optional)
 USAGE
@@ -49,6 +50,7 @@ PREFIX_ARG=""
 case "$FLAVOR" in
   qt64)  IMAGE=rb-build:24.04 ;;
   qt610) IMAGE=rb-build:qt610; PREFIX_ARG="-DCMAKE_PREFIX_PATH=/opt/Qt/6.10.3/gcc_64" ;;
+  qt612) IMAGE=rb-build:qt612; PREFIX_ARG="-DCMAKE_PREFIX_PATH=/opt/Qt/6.12.1/gcc_64" ;;
   *) echo "dev.sh: unknown flavor: $FLAVOR" >&2; usage >&2; exit 64 ;;
 esac
 

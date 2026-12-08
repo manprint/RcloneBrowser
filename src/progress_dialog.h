@@ -17,6 +17,10 @@ public:
 
   void expand();
   void allowToClose();
+  // For a modeless dialog shown with show(): it becomes the parent of
+  // `process` and both are deleted once the dialog is closed (they used to
+  // stay in memory for good).
+  void deleteWhenClosed(QProcess *process);
 
 signals:
   void outputAvailable(const QString &output) const;

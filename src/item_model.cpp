@@ -81,6 +81,19 @@ public:
       }
       return mOrder == Qt::AscendingOrder ? a->modified < b->modified
                                           : b->modified < a->modified;
+
+    case 3:
+      if (a->isFolder != b->isFolder) {
+        return a->isFolder;
+      }
+      if (a->tier == b->tier) {
+        return mOrder == Qt::AscendingOrder
+                   ? mCompare.compare(a->name, b->name) < 0
+                   : mCompare.compare(b->name, a->name) < 0;
+      }
+      return mOrder == Qt::AscendingOrder
+                 ? mCompare.compare(a->tier, b->tier) < 0
+                 : mCompare.compare(b->tier, a->tier) < 0;
     }
     Q_ASSERT(false);
     return false;
@@ -201,6 +214,7 @@ Item *ItemModel::itemFromEntry(const ListEntry &e, Item *parent) {
   item->name = e.name;
   item->modified = lsjsonModifiedText(e.modTime);
   item->size = e.isDir ? -1 : e.size;
+  item->tier = e.isDir ? QString() : e.tier;
   return item;
 }
 
@@ -265,7 +279,8 @@ int ItemModel::rowCount(const QModelIndex &parent) const {
 
 int ItemModel::columnCount(const QModelIndex &parent) const {
   Q_UNUSED(parent);
-  return 3;
+  // Name, Size, Modified, Tier (the view hides Tier until a file has one)
+  return 4;
 }
 
 void ItemModel::sort(int column, Qt::SortOrder order) {
@@ -325,6 +340,8 @@ QVariant ItemModel::data(const QModelIndex &index, int role) const {
       }
     case 2:
       return item->modified;
+    case 3:
+      return item->tier;
     }
     Q_ASSERT(false);
   }
@@ -341,6 +358,8 @@ QVariant ItemModel::headerData(int section, Qt::Orientation orientation,
       return "Size";
     case 2:
       return "Modified";
+    case 3:
+      return "Tier";
     }
   }
 
@@ -513,6 +532,14 @@ void ItemModel::load(const QPersistentModelIndex &parentIndex, Item *parent) {
         item = nullptr;
       } else {
         Item *old = same.takeFirst();
+        if (old->tier != item->tier) {
+          // a storage class change (a restore from GLACIER, a lifecycle
+          // rule) changes nothing else
+          old->tier = item->tier;
+          const int row = old->num();
+          emit dataChanged(createIndex(row, 3, old), createIndex(row, 3, old),
+                           QVector<int>{Qt::DisplayRole});
+        }
         if (old->modified != item->modified || old->size != item->size) {
           // listed again on the next expand; not while a listing or an icon
           // lookup still runs on it, their end sets the state
@@ -558,6 +585,16 @@ void ItemModel::load(const QPersistentModelIndex &parentIndex, Item *parent) {
 
     if (modified) {
       sort(parentIndex, parent);
+    }
+
+    if (!mTierSeen) {
+      for (const Item *child : parent->childs) {
+        if (!child->tier.isEmpty()) {
+          mTierSeen = true;
+          emit tierSeen();
+          break;
+        }
+      }
     }
   };
 

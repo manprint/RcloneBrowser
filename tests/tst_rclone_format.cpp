@@ -74,6 +74,28 @@ private slots:
     QCOMPARE(formatPercent(part, total), expected);
   }
 
+  // T_FMT_START_FINISH: Started is green; Finished is green when the job
+  // ended well, red when it failed, plain (and empty) while it runs.
+  void T_FMT_START_FINISH() {
+    const QDateTime start(QDate(2026, 4, 11), QTime(9, 15, 1));
+    const QDateTime finish(QDate(2026, 4, 11), QTime(9, 16, 2));
+    const QString running =
+        startFinishHtml(start, QDateTime(), JobOutcome::Running);
+    QVERIFY(running.startsWith(QStringLiteral(
+        "<span style=\"color:green;\">Started:&nbsp;&nbsp;Sat, "
+        "11/Apr/2026 09:15:01")));
+    QVERIFY(running.endsWith(QStringLiteral("Finished:&nbsp;&nbsp;")));
+    QVERIFY(!running.contains(QStringLiteral("color:red")));
+
+    const QString ok = startFinishHtml(start, finish, JobOutcome::Ok);
+    QVERIFY(ok.contains(QStringLiteral(
+        "<span style=\"color:green;\">Finished:&nbsp;&nbsp;Sat, "
+        "11/Apr/2026 09:16:02")));
+    const QString failed = startFinishHtml(start, finish, JobOutcome::Failed);
+    QVERIFY(failed.contains(
+        QStringLiteral("<span style=\"color:red;\">Finished:")));
+  }
+
   void cleanupTestCase() {}
 };
 
