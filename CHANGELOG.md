@@ -9,7 +9,7 @@ Changes since 2.4.1: features taken from other forks of Rclone Browser (rewritte
 -   NEW: the window title shows the version ("Rclone Browser 2.4.1") instead of "BETA release" (from the Nicolaius fork)
 -   NEW: a remote tab shows a "Tier" column (the storage class: S3 STANDARD or GLACIER, Azure Hot or Archive, ...) as soon as a listed file has one; other remotes do not show it (idea from the xrp001 fork)
 -   NEW: a remote tab asks rclone what its backend can do, and turns off Public link, About and Cleanup where the backend has not got them (with a tooltip saying so); Dedupe is offered in the Tools and right-click menus for every backend that can hold duplicate names, not only Google Drive (idea from the totza2010 fork)
--   NEW: Linux ARM64 (aarch64) AppImage, built on Ubuntu 22.04 (from the Nicolaius fork)
+-   NEW: Linux ARM64 (aarch64) AppImage, built on Ubuntu 24.04, so it needs glibc 2.39 or newer (from the Nicolaius fork)
 -   FIXED: a remote tab with preemptive loading on could crash when a refresh, Delete or Rename removed folders that were still waiting to be preloaded
 -   FIXED: Stream: rclone's errors (a file not found, a wrong remote) were never shown, as rclone was started with no way to read its output
 -   FIXED: the Public link, Tree, Size, About, Check, Dedupe and Export windows, with their rclone process, stayed in memory after they were closed; closing one while rclone still runs now stops rclone instead of leaving it running

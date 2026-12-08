@@ -99,8 +99,9 @@ jobs:
     # resulting AppImage's glibc/libstdc++ dependency as low as practical.
     # ubuntu-22.04 is the oldest GitHub-hosted image that still satisfies
     # Qt 6.12's toolchain requirements (its preinstalled CMake is newer than
-    # the 3.25 Qt needs; apt's 3.22 comes later on PATH); ubuntu-22.04-arm is
-    # its ARM64 twin.
+    # the 3.25 Qt needs; apt's 3.22 comes later on PATH). The ARM64 build needs
+    # ubuntu-24.04-arm: the tools of Qt's linux_gcc_arm64 kit (moc, rcc, uic)
+    # need glibc 2.38, and 22.04 has 2.35.
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -113,7 +114,7 @@ jobs:
             rclone_arch: amd64
             artifact: linux
           - arch: aarch64
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
             qt_host: linux_arm64
             qt_arch: linux_gcc_arm64
             rclone_arch: arm64

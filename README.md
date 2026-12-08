@@ -147,18 +147,19 @@ Compatibility
 Release binaries are built by GitHub Actions for these targets:
 
 *   **Windows x64 and ARM64**: built with Qt 6.12.1, which needs Windows 10 or newer; the ARM64 build is for Windows on ARM devices.
-*   **Linux x86_64 and ARM64 (aarch64)**: an [AppImage](https://appimage.org/) for each, built on Ubuntu 22.04 (glibc 2.35). Systems with an older glibc may not run them.
+*   **Linux x86_64**: an [AppImage](https://appimage.org/) built on Ubuntu 22.04 (glibc 2.35). Systems with an older glibc may not run it.
+*   **Linux ARM64 (aarch64)**: an AppImage built on Ubuntu 24.04 (glibc 2.39), as the ARM64 Qt kit needs glibc 2.38 or newer.
 *   **macOS**: Apple Silicon (arm64) only, built with Qt 6.12.1. The lowest macOS release it runs on is the one Qt 6.12.1 supports.
 *   **FreeBSD**: built on FreeBSD with the Qt 6 packages from `pkg`.
 *   **OpenBSD and NetBSD**: no release binaries. CI builds both from source with their Qt 6 packages (`pkg_add qt6`, `pkgin install qt6-qtbase`) and runs the unit tests; Mount is disabled on both (see [Build instructions](#build-instructions)).
 
-No 32-bit Windows or Linux binaries, 32-bit Raspberry Pi builds or Intel Mac builds are published any more (a 64-bit Raspberry Pi OS can run the ARM64 AppImage). On other systems build from source, see [Build instructions](#build-instructions); Qt 6 has no 32-bit Windows kits.
+No 32-bit Windows or Linux binaries, 32-bit Raspberry Pi builds or Intel Mac builds are published any more (a 64-bit Raspberry Pi OS based on Debian 13 can run the ARM64 AppImage). On other systems build from source, see [Build instructions](#build-instructions); Qt 6 has no 32-bit Windows kits.
 
 Situation with Linux is a bit fuzzier...
 
 The whole idea with AppImage is to build it on the oldest still supported LTS distro – and it should work on all newer OS releases. AppImage contains an aplication and all the files the app needs to run. In other words, each AppImage has no dependencies other than what is included in the base operating system.
 
-In practical terms it means that the AppImages are expected to work on distributions with glibc 2.35 or newer, for example Ubuntu 22.04 and later. With other distributions YMMV. This is Linux. 10000 different distributions… with changes and customizations often only their authors are aware of. I would be happy to hear what distribution it does not work for.
+In practical terms it means that the x86_64 AppImage is expected to work on distributions with glibc 2.35 or newer, for example Ubuntu 22.04 and later, and the ARM64 one on glibc 2.39 or newer, for example Ubuntu 24.04 and later. With other distributions YMMV. This is Linux. 10000 different distributions… with changes and customizations often only their authors are aware of. I would be happy to hear what distribution it does not work for.
 
 To make life easier when using AppImages on Linux, you can use [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) which monitors your system for downloaded AppImages and provides several useful benefits including:
 
