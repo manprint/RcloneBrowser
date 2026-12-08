@@ -197,6 +197,19 @@ jobs:
       - name: Install into AppDir
         run: make -C build install DESTDIR="$GITHUB_WORKSPACE/AppDir"
 
+      # linuxdeploy-plugin-qt deploys every plugin of plugins/multimedia. The
+      # x86_64 kit has only the FFmpeg one, with its FFmpeg libraries. The
+      # ARM64 kit also has the GStreamer one, and its FFmpeg plugin needs
+      # FFmpeg 8 libraries (libavcodec.so.63) that neither the kit nor Ubuntu
+      # 24.04 has: the ARM64 AppImage keeps the GStreamer plugin only, whose
+      # libgstplay and libgstphotography come from libgstreamer-plugins-bad.
+      - name: Multimedia plugin for the ARM64 AppImage
+        if: matrix.arch == 'aarch64'
+        run: |
+          sudo apt -y install libgstreamer-plugins-bad1.0-0
+          rm -f "$QT_ROOT_DIR/plugins/multimedia/libffmpegmediaplugin.so"
+          ls "$QT_ROOT_DIR/plugins/multimedia"
+
       - name: Build AppImage
         env:
           # No FUSE inside the GitHub Actions container - extract and run instead.
