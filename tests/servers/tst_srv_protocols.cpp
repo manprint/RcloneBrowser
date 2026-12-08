@@ -549,7 +549,9 @@ private slots:
   void T_PROTO_CONFIG_data() { addRows(); }
   void T_PROTO_CONFIG() {
     if (!inHarness()) {
-      QSKIP("run through scripts/dev.sh servers");
+      // one-argument QSKIP is an error for clang -Werror
+      QTest::qSkip("run through scripts/dev.sh servers", __FILE__, __LINE__);
+      return;
     }
     QFETCH(QString, row);
     QFETCH(QString, type);
@@ -584,7 +586,9 @@ private slots:
   void T_PROTO_LISTING_data() { addRows(); }
   void T_PROTO_LISTING() {
     if (!inHarness()) {
-      QSKIP("run through scripts/dev.sh servers");
+      // one-argument QSKIP is an error for clang -Werror
+      QTest::qSkip("run through scripts/dev.sh servers", __FILE__, __LINE__);
+      return;
     }
     QFETCH(QString, row);
     QFETCH(QString, prefix);
@@ -645,7 +649,9 @@ private slots:
   void T_PROTO_TRANSFER_data() { addRows(); }
   void T_PROTO_TRANSFER() {
     if (!inHarness()) {
-      QSKIP("run through scripts/dev.sh servers");
+      // one-argument QSKIP is an error for clang -Werror
+      QTest::qSkip("run through scripts/dev.sh servers", __FILE__, __LINE__);
+      return;
     }
     QFETCH(QString, row);
     QFETCH(QString, prefix);
@@ -692,7 +698,9 @@ private slots:
   void T_PROTO_OPS_data() { addRows(); }
   void T_PROTO_OPS() {
     if (!inHarness()) {
-      QSKIP("run through scripts/dev.sh servers");
+      // one-argument QSKIP is an error for clang -Werror
+      QTest::qSkip("run through scripts/dev.sh servers", __FILE__, __LINE__);
+      return;
     }
     QFETCH(QString, row);
     QFETCH(QString, prefix);
@@ -745,7 +753,9 @@ private slots:
   void T_PROTO_MOVEFOLDER_data() { addRows(); }
   void T_PROTO_MOVEFOLDER() {
     if (!inHarness()) {
-      QSKIP("run through scripts/dev.sh servers");
+      // one-argument QSKIP is an error for clang -Werror
+      QTest::qSkip("run through scripts/dev.sh servers", __FILE__, __LINE__);
+      return;
     }
     QFETCH(QString, row);
     QFETCH(QString, prefix);

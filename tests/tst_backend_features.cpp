@@ -59,7 +59,10 @@ private slots:
   void T_FEAT_RCLONE() {
     const QString rclone = qEnvironmentVariable("RB_TEST_RCLONE");
     if (rclone.isEmpty()) {
-      QSKIP("RB_TEST_RCLONE not set");
+      // QSKIP with one argument is a C++20 extension for clang -Werror
+      // (macOS, FreeBSD, OpenBSD); this is what the macro expands to
+      QTest::qSkip("RB_TEST_RCLONE not set", __FILE__, __LINE__);
+      return;
     }
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
