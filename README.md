@@ -14,7 +14,7 @@ Requirements
 ------------
 **rclone 1.75.0 or newer.** At startup Rclone Browser runs `rclone version`; with an older rclone (or output it cannot recognize) it shows a dialog that leads to Preferences, the rclone downloads page or Quit, and does not continue. See [rclone version, updates and config password](#rclone-version-updates-and-config-password).
 
-Building from source needs Qt 6.4 or newer, CMake and a C++17 compiler. The Windows, Linux AppImage and macOS release binaries bundle Qt 6.10.3; the FreeBSD build uses the Qt 6 packages installed with `pkg`. OpenBSD and NetBSD are built from source (see [Compatibility](#compatibility)).
+Building from source needs Qt 6.4 or newer, CMake and a C++17 compiler. The Windows, Linux AppImage and macOS release binaries bundle Qt 6.12.1; the FreeBSD build uses the Qt 6 packages installed with `pkg`. OpenBSD and NetBSD are built from source (see [Compatibility](#compatibility)).
 
 <img src="https://github.com/kapitainsky/RcloneBrowser/wiki/images/readme/osLogos.png" width="50%" />
 
@@ -91,6 +91,7 @@ Compared with upstream, this fork includes the following. The full list is in [C
 *   Fixed in 2.3.0: cron definitions of the scheduler that crashed or froze Rclone Browser (`*/0`, `/5`, `1,,2`, a date that never comes such as `0 0 30 2 *`) are reported as not valid, a cron list with a range or a step runs at the times it names, a tasks file that cannot be read in full is kept as `tasks.bin.unreadable-<hash>` instead of being replaced, and on Linux with only fuse3 Unmount uses `fusermount3` (see [CHANGELOG](CHANGELOG.md))
 *   Fixed in 2.4.0 (released as 2.4.1): a folder made with Create folder on an S3, Google Cloud Storage or Azure Blob remote now appears (empty folders there are kept as directory markers, also by Delete, Rename and transfers), an rclone that cannot be started no longer leaves a job, mount, stream or dialog running, Refresh no longer doubles the Remotes list, and filter comment lines no longer stop a transfer (see [CHANGELOG](CHANGELOG.md))
 *   Changed for existing setups: logging and stats options typed into a transfer are ignored (see [Transfers and logging](#transfers-and-logging)); mount scripts get `RCLONE_RC_USER`, `RCLONE_RC_PASS` and `RB_RC_PORT` in their environment, and their arguments `$3` and `$4` (rc user and password) are deprecated (see [Backend](#backend)); 2.2.0 (2.1.0-beta.1 and later) saves tasks.bin in a new format that 2.0.0 and older cannot read, so copy tasks.bin before you try 2.2.0 if you may go back (see [CHANGELOG](CHANGELOG.md))
+*   Unreleased (taken from other forks, see [CHANGELOG](CHANGELOG.md)): credentials masked in the output of jobs, mounts and streams, optional per-job log files (see [Transfers and logging](#transfers-and-logging)), the finish time of a job in green or red, the version in the window title, a Tier (storage class) column, actions the remote's backend does not support turned off, Dedupe for every backend with duplicate names, and a Linux ARM64 AppImage
 *   Changed: minimum rclone is 1.75.0; remotes are listed case-sensitively (uppercase first); Travis CI and AppVeyor are removed and GitHub Actions builds every platform
 
 Sample screenshots
@@ -129,6 +130,7 @@ Get binaries of this fork on the [manprint releases][3] page. Each release has:
 *   `windows.zip` - Windows x64
 *   `windows-arm64.zip` - Windows ARM64
 *   `rclone-browser-<version>-<commit>-linux-x86_64.AppImage` - Linux x86_64
+*   `rclone-browser-<version>-<commit>-linux-aarch64.AppImage` - Linux ARM64 (aarch64)
 *   `rclone-browser-<version>-<commit>-macos-arm64.dmg` - macOS on Apple Silicon
 *   `freebsd.zip` - FreeBSD (Qt 6 is not bundled; install `qt6-base` and `qt6-multimedia` with `pkg`)
 
@@ -144,19 +146,19 @@ Compatibility
 --------------
 Release binaries are built by GitHub Actions for these targets:
 
-*   **Windows x64 and ARM64**: built with Qt 6.10.3, which needs Windows 10 or newer; the ARM64 build is for Windows on ARM devices.
-*   **Linux x86_64**: an [AppImage](https://appimage.org/) built on Ubuntu 22.04 (glibc 2.35). Systems with an older glibc may not run it.
-*   **macOS**: Apple Silicon (arm64) only, built with Qt 6.10.3. The lowest macOS release it runs on is the one Qt 6.10.3 supports.
+*   **Windows x64 and ARM64**: built with Qt 6.12.1, which needs Windows 10 or newer; the ARM64 build is for Windows on ARM devices.
+*   **Linux x86_64 and ARM64 (aarch64)**: an [AppImage](https://appimage.org/) for each, built on Ubuntu 22.04 (glibc 2.35). Systems with an older glibc may not run them.
+*   **macOS**: Apple Silicon (arm64) only, built with Qt 6.12.1. The lowest macOS release it runs on is the one Qt 6.12.1 supports.
 *   **FreeBSD**: built on FreeBSD with the Qt 6 packages from `pkg`.
 *   **OpenBSD and NetBSD**: no release binaries. CI builds both from source with their Qt 6 packages (`pkg_add qt6`, `pkgin install qt6-qtbase`) and runs the unit tests; Mount is disabled on both (see [Build instructions](#build-instructions)).
 
-No 32-bit Windows or Linux binaries, Raspberry Pi builds or Intel Mac builds are published any more. On other systems build from source, see [Build instructions](#build-instructions); Qt 6 has no 32-bit Windows kits.
+No 32-bit Windows or Linux binaries, 32-bit Raspberry Pi builds or Intel Mac builds are published any more (a 64-bit Raspberry Pi OS can run the ARM64 AppImage). On other systems build from source, see [Build instructions](#build-instructions); Qt 6 has no 32-bit Windows kits.
 
 Situation with Linux is a bit fuzzier...
 
 The whole idea with AppImage is to build it on the oldest still supported LTS distro – and it should work on all newer OS releases. AppImage contains an aplication and all the files the app needs to run. In other words, each AppImage has no dependencies other than what is included in the base operating system.
 
-In practical terms it means that the x86_64 AppImage is expected to work on distributions with glibc 2.35 or newer, for example Ubuntu 22.04 and later. With other distributions YMMV. This is Linux. 10000 different distributions… with changes and customizations often only their authors are aware of. I would be happy to hear what distribution it does not work for.
+In practical terms it means that the AppImages are expected to work on distributions with glibc 2.35 or newer, for example Ubuntu 22.04 and later. With other distributions YMMV. This is Linux. 10000 different distributions… with changes and customizations often only their authors are aware of. I would be happy to hear what distribution it does not work for.
 
 To make life easier when using AppImages on Linux, you can use [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) which monitors your system for downloaded AppImages and provides several useful benefits including:
 
@@ -262,8 +264,8 @@ The `cmake ..` steps below build the app and its unit tests (`RB_BUILD_TESTS`, o
 
 ### Windows
 1.  Install [Visual Studio 2022](https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-notes) or Visual Studio 2026 - you only need the **Desktop development with C++** workload. For a native Windows on ARM build also add the **ARM64 build tools** component.
-2.  Install [CMake][9] 3.16 or newer (CMake 4.x is supported); the Visual Studio 2026 generator needs a CMake release that lists it in `cmake --help`
-3.  Install Qt 6.4 or newer (the releases use Qt 6.10.3) from the [Qt website][10]. Select the **MSVC 2022 64-bit** prebuilt component (`msvc2022_64`), and optionally **Qt Multimedia** (only needed for the finished-transfer notification sound). For native Windows on ARM also install the **MSVC 2022 ARM64** kit (`msvc2022_arm64`). The steps below assume Qt 6.11.1 installed in `c:\Qt\6.11.1`
+2.  Install [CMake][9] 3.16 or newer (Qt 6.12 itself needs 3.25 or newer; CMake 4.x is supported); the Visual Studio 2026 generator needs a CMake release that lists it in `cmake --help`
+3.  Install Qt 6.4 or newer (the releases use Qt 6.12.1) from the [Qt website][10]. Select the **MSVC 2022 64-bit** prebuilt component (`msvc2022_64`), and optionally **Qt Multimedia** (only needed for the finished-transfer notification sound). For native Windows on ARM also install the **MSVC 2022 ARM64** kit (`msvc2022_arm64`). The steps below assume Qt 6.11.1 installed in `c:\Qt\6.11.1`
 4.  Get Rclone Browser source code - clone this repo with git or download a zip from [releases][3]
 5.  Open a **Developer Command Prompt for VS** (or any shell where `cmake` and the MSVC compiler are on `PATH`), then go to the source folder: `cd RcloneBrowser`
 6.  Create a build folder: `mkdir build` and `cd build`
@@ -302,20 +304,20 @@ Development (Docker)
 Every command except `image` and `server-images` needs a host `rclone` 1.75 or newer (taken from `PATH` or from `RB_RCLONE=/path/to/rclone`; on the host only `rclone version` runs). It is mounted read-only at `/opt/rclone/rclone` for the end-to-end tests and `fixtures`. The optional `RB_RCLONE_WEBUI=/path/to/rclone` (an rclone built from the webui fork) is mounted read-only at `/opt/rclone/rclone-webui` and enables the webdav-webui end-to-end test (`tst_e2e_serve_webui`); without it that test is not registered and `dev.sh e2e` prints a notice, so set it for `build` and `e2e` alike.
 
 ```
-scripts/dev.sh build  [qt64|qt610]                 # configure and build into build-docker-<flavor>
-scripts/dev.sh test   [qt64|qt610] [-- <ctest args>]   # unit tests (ctest -L unit)
-scripts/dev.sh e2e    [qt64|qt610] [-- <ctest args>]   # end-to-end tests (ctest -L e2e)
-scripts/dev.sh smoke  [qt64|qt610]                 # start the app offscreen for 10 s
-scripts/dev.sh fixtures [qt64|qt610]               # record tests/fixtures/rclone-1.75/ with the host rclone (offline)
-scripts/dev.sh shell  [qt64|qt610]                 # interactive shell in the container
-scripts/dev.sh image  [qt64|qt610]                 # build the Docker image (needs network)
-scripts/dev.sh servers [qt64|qt610] [-- <ctest args>]  # protocol tests against isolated sftp/ftp/WebDAV/S3 servers
+scripts/dev.sh build  [qt64|qt610|qt612]                 # configure and build into build-docker-<flavor>
+scripts/dev.sh test   [qt64|qt610|qt612] [-- <ctest args>]   # unit tests (ctest -L unit)
+scripts/dev.sh e2e    [qt64|qt610|qt612] [-- <ctest args>]   # end-to-end tests (ctest -L e2e)
+scripts/dev.sh smoke  [qt64|qt610|qt612]                 # start the app offscreen for 10 s
+scripts/dev.sh fixtures [qt64|qt610|qt612]               # record tests/fixtures/rclone-1.75/ with the host rclone (offline)
+scripts/dev.sh shell  [qt64|qt610|qt612]                 # interactive shell in the container
+scripts/dev.sh image  [qt64|qt610|qt612]                 # build the Docker image (needs network)
+scripts/dev.sh servers [qt64|qt610|qt612] [-- <ctest args>]  # protocol tests against isolated sftp/ftp/WebDAV/S3 servers
 scripts/dev.sh server-images                       # pull and build the server images (needs network)
 ```
 
-Flavors: `qt64` (default) uses the image `rb-build:24.04` (Ubuntu 24.04, distro Qt 6.4); `qt610` uses `rb-build:qt610` (Ubuntu 22.04, Qt 6.10.3, as in CI). Example: `scripts/dev.sh test qt64 -- -R 'tst_rclone_(log|format)'`.
+Flavors: `qt64` (default) uses the image `rb-build:24.04` (Ubuntu 24.04, distro Qt 6.4); `qt610` uses `rb-build:qt610` (Ubuntu 22.04, Qt 6.10.3, the earlier releases); `qt612` uses `rb-build:qt612` (Ubuntu 22.04, Qt 6.12.1 and CMake 3.31, as in CI). Example: `scripts/dev.sh test qt64 -- -R 'tst_rclone_(log|format)'`.
 
-Building the images is the only step that needs network access: run `scripts/dev.sh image qt64` or `scripts/dev.sh image qt610` once, and `scripts/dev.sh server-images` for the protocol tests. All other commands work offline; they stop with exit code 2 when the host rclone is missing or older than 1.75, and with exit code 3 when the image is missing.
+Building the images is the only step that needs network access: run `scripts/dev.sh image qt64`, `scripts/dev.sh image qt610` or `scripts/dev.sh image qt612` once, and `scripts/dev.sh server-images` for the protocol tests. All other commands work offline; they stop with exit code 2 when the host rclone is missing or older than 1.75, and with exit code 3 when the image is missing.
 
 `scripts/dev.sh servers` runs the protocol tests (`ctest -L servers`) against real sftp, FTP, WebDAV and S3 (MinIO) servers in local containers. Each run creates its own Docker network with `--internal`, starts the four servers and the test container on it, and removes all of them when the run ends, whatever the outcome. No port is published, so nothing is reachable from the host or the LAN, and the containers cannot reach any other host. The servers use fixed test credentials; your rclone configuration is never mounted. Outside this command the protocol tests skip themselves, and CI never runs them.
 
@@ -364,6 +366,8 @@ Rclone Browser reads the progress of every transfer (stats, per-file progress an
 *   `--log-file <path>` is honored: the job appends a readable text log to that file (the same lines as the output panel, followed by the final stats).
 *   rclone's logging environment variables (`RCLONE_VERBOSE`, `RCLONE_LOG_LEVEL`, `RCLONE_LOG_FILE`, `RCLONE_STATS*`, `RCLONE_USE_JSON_LOG`, `RCLONE_PROGRESS`, `RCLONE_QUIET`, `RCLONE_COLOR`, ...) are not passed to the rclone processes whose output the app reads. `RCLONE_LOG_FILE` and `RCLONE_LOG_LEVEL` still count as `--log-file` and `--log-level` for transfers. All other `RCLONE_*` settings apply as usual; the `rclone config` terminal keeps the full environment.
 *   Combined short flags such as `-vP` are passed to rclone unchanged; write logging flags separately.
+*   Credentials are masked as `***` in the output panels of transfers, mounts and streams, in the progress windows and in the job logs. With `-vv` rclone prints every option it takes from the environment with its value, for example `Setting --rc-pass "…" from environment variable RCLONE_RC_PASS="…"`: in such a line the value is masked when the variable's name contains PASS, SECRET, TOKEN, KEY, CREDENTIAL, AUTH, COOKIE, SESSION, SIGNATURE, PRIVATE, BEARER, SAS or RC_USER. The rc user and password of a mount are masked wherever they appear. A `--log-file` written by rclone itself is not masked.
+*   Job logs (Preferences, Misc, "Job logs", off by default): every transfer and mount writes its output, masked, to a file of its own in the `logs` folder of the configuration folder (`<date>-<time>-<kind>-<name>.log`). The first line holds the command, the last one the result ("Finished", "Error (exit code N)" or "Stopped"). Logs older than "Delete after (days)" (30 by default, 0 keeps them all) are deleted when Rclone Browser starts; "Open folder" opens the folder. A transfer with `--log-file` writes to that file instead.
 
 Uploads: headers and S3 tags
 ----------------------------
