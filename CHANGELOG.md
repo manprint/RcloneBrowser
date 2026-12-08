@@ -1,5 +1,10 @@
 # Change Log
 
+## [Unreleased]
+
+-   NEW: Serve: the row of a serve in the Jobs tab has "Show Output", as a mount has: the serve's lines of the backend's log (its start, the requests, FTP commands and SSH logins, its errors) and Rclone Browser's own lines (start, stop, end), password masked. The backend now logs at INFO level (`rclone rcd -v`) so that the requests appear. With two serves of the same type, their requests show in both rows: the backend's log does not say which serve a request went to
+-   NEW: Serve: the Started/Finished line of a serve is coloured like the other jobs
+
 ## [2.5.0] - 2026-12-08
 Changes since 2.4.1: features taken from other forks of Rclone Browser (rewritten for this code base), bug fixes from a new bug-hunting review, and Qt 6.12.1 for the release builds. The macOS build now needs macOS 14.4 or newer (13.0 before), the minimum of Qt 6.12.
 

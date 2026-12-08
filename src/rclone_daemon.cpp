@@ -86,9 +86,12 @@ void RcloneDaemon::start() {
   }
   applyRcCredentials(env, mCredentials);
 
+  // -v: the serves' INFO lines (their requests, the FTP commands, the SSH
+  // logins) reach the Jobs tab; the rc calls themselves log at DEBUG only
   QStringList args = {QStringLiteral("rcd"), QStringLiteral("--rc-addr"),
                       QStringLiteral("127.0.0.1:0"),
                       QStringLiteral("--use-json-log"),
+                      QStringLiteral("-v"),
                       QStringLiteral("--ask-password=false")};
   args << GetRcloneConf();
 
@@ -198,6 +201,9 @@ void RcloneDaemon::handleStderr(QProcess *process) {
 
 void RcloneDaemon::handleLine(const QByteArray &line, bool detectPort) {
   const RcloneLogEvent event = parseRcloneLogLine(line);
+  if (!event.msg.isEmpty()) {
+    emit logEvent(event);
+  }
   if (event.kind == RcloneLogEvent::Kind::Log &&
       (event.level == RcloneLogLevel::Error ||
        event.level == RcloneLogLevel::Critical)) {

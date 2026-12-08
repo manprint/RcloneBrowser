@@ -90,6 +90,7 @@ set(OTHER
   output_redaction.h
   backend_features.h
   job_log.h
+  serve_log.h
   remote_icons.h
   remote_list_layout.h
   rclone_process.h
@@ -160,6 +161,7 @@ set(SOURCE
   serve_manager.cpp
   serve_widget.cpp
   serve_job_widget.cpp
+  serve_log.cpp
 )
 
 if(APPLE)

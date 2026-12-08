@@ -218,6 +218,29 @@ private slots:
     QWidget *davLine = lineAfter(w, davJob);
     QVERIFY(httpLine && davLine);
 
+    // each serve shows its own lines of the daemon's log ("Show Output"):
+    // the start notice (logged before rclone's answer, so before the widget)
+    // and the requests
+    auto *httpOut = httpJob->findChild<QPlainTextEdit *>(QStringLiteral("output"));
+    auto *davOut = davJob->findChild<QPlainTextEdit *>(QStringLiteral("output"));
+    QVERIFY(httpOut && davOut);
+    QTRY_VERIFY2_WITH_TIMEOUT(
+        httpOut->toPlainText().contains(QStringLiteral("HTTP Server started on")),
+        qPrintable(httpOut->toPlainText()), 5000);
+    QTRY_VERIFY2_WITH_TIMEOUT(
+        davOut->toPlainText().contains(QStringLiteral("WebDav Server started on")),
+        qPrintable(davOut->toPlainText()), 5000);
+    QCOMPARE(httpGetStatus(urlOf(davJob) + QStringLiteral("a%20b.txt")), 200);
+    QTRY_VERIFY2_WITH_TIMEOUT(
+        davOut->toPlainText().contains(QStringLiteral("GET from 127.0.0.1:")),
+        qPrintable(davOut->toPlainText()), 5000);
+    QVERIFY2(!httpOut->toPlainText().contains(QStringLiteral("WebDav")),
+             qPrintable(httpOut->toPlainText()));
+    QVERIFY2(!davOut->toPlainText().contains(QStringLiteral("HTTP Server")),
+             qPrintable(davOut->toPlainText()));
+    QVERIFY(httpOut->toPlainText().contains(QStringLiteral("Serving on ") +
+                                            urlOf(httpJob)));
+
     filter->setText(QStringLiteral("webdav"));
     QVERIFY(hiddenOnPurpose(httpJob));
     QVERIFY(hiddenOnPurpose(httpLine));
@@ -237,6 +260,7 @@ private slots:
                               10000);
     QCOMPARE(tabs->tabText(1), QStringLiteral("Jobs (1)"));
     QTRY_VERIFY_WITH_TIMEOUT(connectionRefused(firstPort), 5000);
+    QVERIFY(httpOut->toPlainText().contains(QStringLiteral("Stop requested")));
 
     // (4) Restart: a new serve with the same params
     auto *restart = httpJob->findChild<QToolButton *>(QStringLiteral("restart"));

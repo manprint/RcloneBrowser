@@ -1901,6 +1901,25 @@ ServeManager *MainWindow::serveManager() {
             });
     // without a daemon refresh() ends in listFailed, shown inline
     if (global.daemon) {
+      // the serves' lines of the daemon's log go to their Jobs widgets
+      connect(global.daemon, &RcloneDaemon::logEvent, this,
+              [this](const RcloneLogEvent &event) {
+                mRecentDaemonLog.append(event);
+                if (mRecentDaemonLog.size() > 200) {
+                  mRecentDaemonLog.removeFirst();
+                }
+                // the Jobs layout, not findChildren(): a busy serve logs
+                // every request
+                for (int i = 0; i < ui.jobs->count(); ++i) {
+                  QLayoutItem *item = ui.jobs->itemAt(i);
+                  auto *w = item ? qobject_cast<ServeJobWidget *>(item->widget())
+                                 : nullptr;
+                  if (w && w->isRunning &&
+                      serveLogBelongs(event, w->logTarget())) {
+                    w->appendRcloneLog(event);
+                  }
+                }
+              });
       ServeManager *manager = mServeManager;
       connect(global.daemon, &RcloneDaemon::stateChanged, manager,
               [this, manager](RcloneDaemon::State state) {
@@ -2042,6 +2061,18 @@ ServeJobWidget *MainWindow::addServeJob(const ServeEntry &e,
                                         const QString &displayType,
                                         const ServeParams &p) {
   auto widget = new ServeJobWidget(e, displayType, p);
+  // its lines that came before the widget: those naming its address or id
+  // (a line matched by type only may be another serve's)
+  const ServeLogTarget target = widget->logTarget();
+  for (const RcloneLogEvent &event : std::as_const(mRecentDaemonLog)) {
+    if (serveLogBelongsByAddress(event, target)) {
+      widget->appendRcloneLog(event);
+    }
+  }
+  if (!e.id.isEmpty()) {
+    widget->appendOutput(
+        QStringLiteral("Serving on %1 (%2)").arg(serveUrl(e), e.id));
+  }
 
   if (ui.jobs->count() == 2) {
     ui.noJobsAvailable->hide();

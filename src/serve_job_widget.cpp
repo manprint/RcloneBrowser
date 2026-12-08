@@ -1,12 +1,9 @@
 #include "serve_job_widget.h"
+#include "output_redaction.h"
+#include "rclone_format.h"
 #include "utils.h"
 
 namespace {
-
-QString formatTime(const QDateTime &t) {
-  return QLocale(QLocale::English)
-      .toString(t, "ddd, dd/MMM/yyyy HH:mm:ss t");
-}
 
 QLineEdit *readOnlyLine(const QString &name, QWidget *parent) {
   auto *e = new QLineEdit(parent);
@@ -94,15 +91,47 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
   mSource = readOnlyLine("source", mDetails);
   mUrl = readOnlyLine("url", mDetails);
   mAddress = readOnlyLine("address", mDetails);
-  mStartFinishInfo = readOnlyLine("le_StartFinishInfo", mDetails);
+  // rich text: Started and Finished in colour (startFinishHtml)
+  mStartFinishInfo = new QLabel(mDetails);
+  mStartFinishInfo->setObjectName("le_StartFinishInfo");
+  mStartFinishInfo->setTextFormat(Qt::RichText);
   mStartFinishInfo->setContextMenuPolicy(Qt::NoContextMenu);
-  mStartFinishInfo->setFrame(false);
-  mStartFinishInfo->setStyleSheet("* { background-color: rgba(0, 0, 0, 0); }");
+  mStartFinishInfo->setSizePolicy(QSizePolicy::Ignored,
+                                  QSizePolicy::Preferred);
   form->addRow("Type:", mType);
   form->addRow("Source:", mSource);
   form->addRow("URL:", mUrl);
   form->addRow("Address:", mAddress);
   form->addRow(QString(), mStartFinishInfo);
+
+  // the serve's lines of the daemon's log, as for a mount
+  mShowOutput = new QToolButton(mDetails);
+  mShowOutput->setObjectName("showOutput");
+  mShowOutput->setStyleSheet("QToolButton { border: 0 }");
+  mShowOutput->setText("  Show Output");
+  mShowOutput->setCheckable(true);
+  mShowOutput->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  mShowOutput->setIconSize(QSize(24, 24));
+  mShowOutput->setIcon(QIcon(iconPath("vrightarrow")));
+  form->addRow(QString(), mShowOutput);
+
+  mOutput = new QPlainTextEdit(mDetails);
+  mOutput->setObjectName("output");
+  mOutput->setReadOnly(true);
+  mOutput->setLineWrapMode(QPlainTextEdit::NoWrap);
+  // a long-running serve logs every request: keep the last lines only
+  mOutput->setMaximumBlockCount(10000);
+  {
+    int fontsize = GetSettings()->value("Settings/fontSize").toInt();
+#if !defined(Q_OS_MACOS)
+    fontsize--;
+#endif
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPointSize(font.pointSize() + fontsize);
+    mOutput->setFont(font);
+  }
+  mOutput->setVisible(false);
+  form->addRow(mOutput);
   mDetails->setVisible(false);
   outer->addWidget(mDetails);
 
@@ -117,6 +146,13 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
                    [this](bool checked) {
                      mDetails->setVisible(checked);
                      mShowDetails->setIcon(QIcon(
+                         iconPath(checked ? "vdownarrow" : "vrightarrow")));
+                   });
+
+  QObject::connect(mShowOutput, &QToolButton::toggled, this,
+                   [this](bool checked) {
+                     mOutput->setVisible(checked);
+                     mShowOutput->setIcon(QIcon(
                          iconPath(checked ? "vdownarrow" : "vrightarrow")));
                    });
 
@@ -138,6 +174,26 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
   applyEntry();
   applyState();
   updateStartFinishInfo();
+}
+
+ServeLogTarget ServeJobWidget::logTarget() const {
+  ServeLogTarget t;
+  t.id = mEntry.id;
+  t.type = mParams.type.isEmpty() ? mEntry.type : mParams.type;
+  // after a restart the old address may belong to another serve by now
+  t.addr = mEntry.id.isEmpty() ? QString() : mEntry.addr;
+  return t;
+}
+
+void ServeJobWidget::appendRcloneLog(const RcloneLogEvent &event) {
+  mOutput->appendPlainText(
+      redactOutput(renderRcloneLogEvent(event), {mParams.user, mParams.pass}));
+}
+
+void ServeJobWidget::appendOutput(const QString &line) {
+  mOutput->appendPlainText(redactOutput(
+      QDateTime::currentDateTime().toString("yyyy/MM/dd HH:mm:ss ") + line,
+      {mParams.user, mParams.pass}));
 }
 
 QString ServeJobWidget::iconPath(const QString &name) const {
@@ -196,6 +252,7 @@ void ServeJobWidget::markStarting() {
   applyEntry();
   applyState();
   updateStartFinishInfo();
+  appendOutput(QStringLiteral("Restarting %1 %2").arg(mDisplayType, mParams.fs));
 }
 
 void ServeJobWidget::markRunning(const ServeEntry &e) {
@@ -225,6 +282,8 @@ void ServeJobWidget::markRunning(const ServeEntry &e) {
   applyEntry();
   applyState();
   updateStartFinishInfo();
+  appendOutput(
+      QStringLiteral("Serving on %1 (%2)").arg(serveUrl(mEntry), mEntry.id));
 }
 
 void ServeJobWidget::markFinished(const QString &reason) {
@@ -235,6 +294,7 @@ void ServeJobWidget::markFinished(const QString &reason) {
   isRunning = false;
   mStopping = false;
   mFinishDateTime = QDateTime::currentDateTime();
+  appendOutput(reason.isEmpty() ? QStringLiteral("Finished") : reason);
   showMessage(reason);
   applyState();
   updateStartFinishInfo();
@@ -249,6 +309,7 @@ void ServeJobWidget::markStartFailed(const QString &message) {
   isRunning = false;
   mStopping = false;
   mFinishDateTime = QDateTime::currentDateTime();
+  appendOutput(QStringLiteral("Start failed: ") + message);
   showMessage(message);
   applyState();
   updateStartFinishInfo();
@@ -263,6 +324,7 @@ void ServeJobWidget::cancel() {
     }
     mStopping = true;
     applyState();
+    appendOutput(QStringLiteral("Stop requested"));
     emit stopRequested(mEntry.id);
     return;
   case State::Finished:
@@ -337,9 +399,14 @@ void ServeJobWidget::applyState() {
 }
 
 void ServeJobWidget::updateStartFinishInfo() {
+  JobOutcome outcome = JobOutcome::Running;
+  if (mState == State::Finished) {
+    outcome = JobOutcome::Ok;
+  } else if (mState == State::Error) {
+    outcome = JobOutcome::Failed;
+  }
   mStartFinishInfo->setText(
-      "Started:   " + formatTime(mStartDateTime) + "              " +
-      "Finished:  " + formatTime(mFinishDateTime));
+      startFinishHtml(mStartDateTime, mFinishDateTime, outcome));
 }
 
 void ServeJobWidget::showMessage(const QString &text) {

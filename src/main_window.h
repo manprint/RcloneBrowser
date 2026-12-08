@@ -2,6 +2,7 @@
 #include "icon_cache.h"
 #include "job_options.h"
 #include "pch.h"
+#include "rclone_log.h"
 #include "serve_manager.h"
 #include "ui_main_window.h"
 #ifdef Q_OS_MACOS
@@ -153,6 +154,9 @@ private:
   quint64 mListRemotesGeneration = 0;
   ServeManager *mServeManager = nullptr;
   QHash<quint64, PendingServe> mPendingServes;
+  // the last lines of the daemon's log: a serve's "Server started on <addr>"
+  // comes before rclone's answer to serve/start, i.e. before its widget
+  QList<RcloneLogEvent> mRecentDaemonLog;
 
   bool mAlwaysShowInTray;
   bool mCloseToTray;

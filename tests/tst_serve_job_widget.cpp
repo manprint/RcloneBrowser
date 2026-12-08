@@ -226,6 +226,55 @@ private slots:
     QCOMPARE(child<QLineEdit>(w, "url")->text(), QString("http://[::]:4321/"));
     QCOMPARE(child<QLineEdit>(w, "address")->text(), QString("[::]:4321"));
   }
+
+  // T-SJW-OUTPUT: "Show Output" shows the serve's lines of the daemon's log in
+  // rclone's text form and Rclone Browser's own lines (stop, end), with the
+  // serve's password masked; the Started/Finished line is rich text.
+  void T_SJW_OUTPUT() {
+    ServeParams p = httpParams();
+    p.user = "someone";
+    p.pass = "pw-SECRET-77";
+    ServeJobWidget w(httpEntry(), "http", p);
+    w.show();
+    auto *showOutput = child<QToolButton>(w, "showOutput");
+    auto *output = child<QPlainTextEdit>(w, "output");
+    child<QToolButton>(w, "showDetails")->click();
+    QVERIFY(showOutput->isVisible());
+    QVERIFY(output->isHidden());
+    showOutput->click();
+    QVERIFY(output->isVisible());
+
+    const ServeLogTarget t = w.logTarget();
+    QCOMPARE(t.id, QString("http-1"));
+    QCOMPARE(t.type, QString("http"));
+    QCOMPARE(t.addr, QString("127.0.0.1:4000"));
+
+    const RcloneLogEvent get = parseRcloneLogLine(
+        R"({"time":"2026-12-08T21:00:00+01:00","level":"info",)"
+        R"("msg":"GET from 127.0.0.1:50000 pw-SECRET-77",)"
+        R"("source":"http/http.go:300","object":"/a.txt"})");
+    w.appendRcloneLog(get);
+    const QString text = output->toPlainText();
+    QVERIFY2(text.contains("INFO  : /a.txt: GET from 127.0.0.1:50000 ***"),
+             qPrintable(text));
+    QVERIFY(!text.contains("pw-SECRET-77"));
+
+    child<QToolButton>(w, "cancel")->click();
+    QVERIFY(output->toPlainText().contains("Stop requested"));
+    w.markFinished("Stopped");
+    QVERIFY(output->toPlainText().endsWith("Stopped"));
+    QCOMPARE(child<QLabel>(w, "le_StartFinishInfo")->textFormat(),
+             Qt::RichText);
+
+    // a restart waits for its new address: the old one is no target
+    w.markStarting();
+    QVERIFY(output->toPlainText().contains("Restarting http loc:/w"));
+    QVERIFY(w.logTarget().id.isEmpty());
+    QVERIFY(w.logTarget().addr.isEmpty());
+    QCOMPARE(w.logTarget().type, QString("http"));
+    w.markStartFailed("could not start serve");
+    QVERIFY(output->toPlainText().endsWith("Start failed: could not start serve"));
+  }
 };
 
 QTEST_MAIN(TestServeJobWidget)

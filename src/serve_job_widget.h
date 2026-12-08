@@ -1,10 +1,13 @@
 #pragma once
 
 #include "pch.h"
+#include "rclone_log.h"
+#include "serve_log.h"
 #include "serve_manager.h"
 
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QToolButton;
 
 // One `rclone serve` in the Jobs list (like MountWidget for mounts). The daemon
@@ -46,6 +49,16 @@ public:
   // Starting -> Error, emits finished(); else no-op.
   void markStartFailed(const QString &message);
 
+  // What serve_log.h matches the daemon's log lines against: the rc type
+  // (webdav for webdav-webui), and the id and address once rclone answered.
+  ServeLogTarget logTarget() const;
+  // A line of the daemon's log that belongs to this serve, shown in the
+  // output panel ("Show Output") as rclone writes it in text form; the
+  // serve's user and password are masked.
+  void appendRcloneLog(const RcloneLogEvent &event);
+  // A line of Rclone Browser's own (start, stop, the end), masked the same.
+  void appendOutput(const QString &line);
+
 public slots:
   // Serving: emit stopRequested(id), disable, text "  Stopping".
   // Finished/Error: emit closed(). Starting (or already stopping): no-op.
@@ -86,6 +99,8 @@ private:
   QLineEdit *mSource;
   QLineEdit *mUrl;
   QLineEdit *mAddress;
-  QLineEdit *mStartFinishInfo;
+  QLabel *mStartFinishInfo;
+  QToolButton *mShowOutput;
+  QPlainTextEdit *mOutput;
   QLabel *mMessage;
 };

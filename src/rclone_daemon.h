@@ -2,6 +2,7 @@
 #include <QtCore>
 
 #include "rc_client.h"
+#include "rclone_log.h"
 
 // One private `rclone rcd` on 127.0.0.1 with environment-only credentials.
 // Stopped -> Starting -> Running; Failed when rcd cannot start, never reports
@@ -36,6 +37,9 @@ public:
 signals:
   void stateChanged(RcloneDaemon::State state);
   void failed(const QString &message);
+  // Every line of rcd's log (JSON, -v: INFO and above), parsed; the serves
+  // show theirs in the Jobs tab (serve_log.h).
+  void logEvent(const RcloneLogEvent &event);
 
 private:
   void setState(State state);
