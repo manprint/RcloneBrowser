@@ -3,6 +3,7 @@
 #include "main_window.h"
 #include <QTabBar>
 #include "global.h"
+#include "job_log.h"
 #include "job_options.h"
 #include "job_widget.h"
 #include "list_filter.h"
@@ -129,10 +130,13 @@ void MainWindow::setupPowerSavingAndTitle() {
   mMacOsPowerSaving = new MacOsPowerSaving();
 #endif
 
+  // the version of this build (a pre-release keeps its -beta.N suffix)
+  const QString title =
+      QStringLiteral("Rclone Browser ") + QStringLiteral(RCLONE_BROWSER_VERSION);
   if (IsPortableMode()) {
-    this->setWindowTitle("Rclone Browser - portable mode - BETA release");
+    this->setWindowTitle(title + QStringLiteral(" - portable mode"));
   } else {
-    this->setWindowTitle("Rclone Browser - BETA release");
+    this->setWindowTitle(title);
   }
 }
 
@@ -762,6 +766,9 @@ void MainWindow::setupPreferences() {
       settings->setValue("Settings/notifyFinishedTransfers",
                          dialog.getNotifyFinishedTransfers());
       settings->setValue("Settings/soundNotif", dialog.getSoundNotif());
+      settings->setValue("Settings/jobLogs", dialog.getJobLogs());
+      settings->setValue("Settings/jobLogsKeepDays",
+                         dialog.getJobLogsKeepDays());
 
       settings->setValue("Settings/showFolderIcons",
                          dialog.getShowFolderIcons());
@@ -1234,6 +1241,13 @@ void MainWindow::setupShortcuts() {
 
 void MainWindow::setupTrayAndStartup() {
   auto settings = GetSettings();
+
+  // job logs older than the Preferences say go once per start (also those of
+  // a time when the logs were on)
+  const JobLogSettings jobLogs = jobLogSettings();
+  if (jobLogs.keepDays > 0) {
+    pruneJobLogs(jobLogDir(), jobLogs.keepDays, QDateTime::currentDateTime());
+  }
 
   QObject::connect(&mSystemTray, &QSystemTrayIcon::activated, this,
                    [=](QSystemTrayIcon::ActivationReason reason) {
@@ -2674,6 +2688,15 @@ void MainWindow::addTransfer(const QString &message, const QString &source,
   widget->noteIgnoredArgs(ta.ignored);
   if (!ta.logFile.isEmpty()) {
     widget->setLogFile(ta.logFile);
+  } else if (jobLogSettings().enabled) {
+    QString error;
+    QFile *log = openJobLog(QStringLiteral("transfer"), message,
+                            widget->command(), &error);
+    if (log) {
+      widget->setJobLog(log);
+    } else {
+      widget->noteLogProblem(error);
+    }
   }
 
   auto line = new QFrame();
@@ -3121,6 +3144,17 @@ void MainWindow::addNewMount(const QString &remote, const QString &folder,
   auto widget =
       new MountWidget(mount, remote, folder, ml.args, script, uniqueId, info);
   widget->setRcCredentials(ml.creds, ml.rcEnabled);
+  if (jobLogSettings().enabled) {
+    QString error;
+    QFile *log = openJobLog(QStringLiteral("mount"),
+                            info.isEmpty() ? remote : info, widget->command(),
+                            &error);
+    if (log) {
+      widget->setJobLog(log);
+    } else {
+      widget->noteLogProblem(error);
+    }
+  }
 
   auto line = new QFrame();
   line->setFrameShape(QFrame::HLine);
@@ -3313,8 +3347,7 @@ void MainWindow::addStream(const QString &remote, const QString &rawStream,
 
   player->start(streamCmd, streamArgs, QProcess::ReadOnly);
 
-  ApplyRcloneEnvironment(rclone);
-  rclone->start(GetRclone(), QStringList() << args, QProcess::WriteOnly);
+  widget->startRclone(GetRclone(), args);
 
   ui.buttonStopAllJobs->setEnabled(mTransferJobCount != 0);
   ui.buttonCleanNotRunning->setEnabled(mJobCount != (ui.jobs->count() - 2) / 2);

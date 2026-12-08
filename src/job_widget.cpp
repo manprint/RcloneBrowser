@@ -1,5 +1,7 @@
 #include "job_widget.h"
 #include "command_line.h"
+#include "job_log.h"
+#include "output_redaction.h"
 #include "rclone_format.h"
 #include "rclone_log.h"
 #include "transfer_monitor.h"
@@ -258,9 +260,6 @@ JobWidget::JobWidget(QProcess *process, const QString &info,
           stats.msg = mMonitor->lastStatsText();
           appendOutputLine(renderRcloneLogEvent(stats));
         }
-        if (mLogFile) {
-          mLogFile->close();
-        }
 
         // 4. UI branch.
         switch (mMonitor->result()) {
@@ -292,6 +291,16 @@ JobWidget::JobWidget(QProcess *process, const QString &info,
           mStatus = "2_transfer_error";
           ui.progress_info->hide();
           break;
+        }
+
+        if (mMonitor->result() == TransferMonitor::Result::Stopped) {
+          closeLogFile(QStringLiteral("Stopped"));
+        } else {
+          closeLogFile(QStringLiteral("%1 (exit code %2)")
+                           .arg(mJobFinalStatus == "finished"
+                                    ? QStringLiteral("Finished")
+                                    : QStringLiteral("Error"))
+                           .arg(code));
         }
 
         // 5. Cleanup.
@@ -435,11 +444,30 @@ void JobWidget::clearProgressRows() {
   }
 }
 
-void JobWidget::appendOutputLine(const QString &text) {
+void JobWidget::appendOutputLine(const QString &rawText) {
+  // rclone echoes credentials it reads from the environment at -vv
+  const QString text = redactOutput(rawText);
   ui.output->appendPlainText(text);
   if (mLogFile && mLogFile->isOpen()) {
     mLogFile->write((text + QLatin1Char('\n')).toUtf8());
     mLogFile->flush();
+  }
+}
+
+void JobWidget::closeLogFile(const QString &status) {
+  if (mLogFile && mLogFile->isOpen()) {
+    mLogFile->write(
+        (jobLogTrailer(status, QDateTime::currentDateTime()) + QLatin1Char('\n'))
+            .toUtf8());
+    mLogFile->close();
+  }
+}
+
+void JobWidget::setJobLog(QFile *file) {
+  delete mLogFile;
+  mLogFile = file;
+  if (mLogFile) {
+    mLogFile->setParent(this);
   }
 }
 
@@ -486,6 +514,11 @@ void JobWidget::noteIgnoredArgs(const QStringList &ignored) {
       ignored.join(QLatin1Char(' ')));
 }
 
+void JobWidget::noteLogProblem(const QString &error) {
+  ui.output->appendPlainText(QStringLiteral("Cannot write the job log: ") +
+                             error);
+}
+
 void JobWidget::cancel() {
   if (!isRunning) {
     return;
@@ -514,14 +547,15 @@ QString JobWidget::getTransferMode() { return mTransferMode; }
 QDateTime JobWidget::getStartDateTime() { return mStartDateTime; }
 
 void JobWidget::updateStartFinishInfo() {
-
+  JobOutcome outcome = JobOutcome::Running;
+  if (mStatus == "1_transfer_finished") {
+    outcome = JobOutcome::Ok;
+  } else if (mStatus == "2_transfer_error" ||
+                     mStatus == "2_transfer_stopped") {
+    outcome = JobOutcome::Failed;
+  }
   ui.le_StartFinishInfo->setText(
-      "Started:   " +
-      QLocale(QLocale::English)
-          .toString(mStartDateTime, "ddd, dd/MMM/yyyy HH:mm:ss t") +
-      "              " + "Finished:  " +
-      QLocale(QLocale::English)
-          .toString(mFinishDateTime, "ddd, dd/MMM/yyyy HH:mm:ss t"));
+      startFinishHtml(mStartDateTime, mFinishDateTime, outcome));
 }
 
 QString JobWidget::getStatus() { return mStatus; }

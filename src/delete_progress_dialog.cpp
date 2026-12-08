@@ -1,5 +1,6 @@
 #include "delete_progress_dialog.h"
 #include "global.h"
+#include "output_redaction.h"
 #include "rclone_process.h"
 #include "utils.h"
 
@@ -312,7 +313,7 @@ void DeleteProgressDialog::addNewDeleteProcess(const QStringList &args) {
     //      output = output.trimmed();
     //    }
 
-    ui.output->appendPlainText(output);
+    ui.output->appendPlainText(redactOutput(output));
 
     emit outputAvailable(output);
   });

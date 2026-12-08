@@ -16,6 +16,9 @@ public:
   QString getStatus();
   // The texts the Jobs filter searches (#21), read live.
   QStringList filterFields() const;
+  // Starts rclone (its stdout already piped into the player) with the
+  // environment of every rclone the app runs; its stderr is shown.
+  void startRclone(const QString &program, const QStringList &args);
 
 public slots:
   void cancel();

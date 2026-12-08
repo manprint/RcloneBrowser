@@ -9,6 +9,7 @@ struct ListEntry {
   qint64 size = -1;    // "Size"; -1 unknown
   QDateTime modTime;   // "ModTime" via parseRfc3339; invalid when missing/unparsable
   QString mimeType;    // "MimeType"; may be empty
+  QString tier;        // "Tier" (storage class: S3 STANDARD, GLACIER, Azure Hot...); may be empty
 };
 std::optional<ListEntry> lsjsonEntryFromObject(const QJsonObject &o);   // nullopt if "Name" missing or not a string
 std::optional<ListEntry> parseLsjsonLine(QByteArrayView line);           // trims whitespace and one trailing ','; "[" / "]" / "" -> nullopt

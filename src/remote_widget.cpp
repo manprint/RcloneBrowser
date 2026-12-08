@@ -433,14 +433,14 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
   menuMode->addAction(ui.export_);
   menuMode->addAction(ui.actionCheck);
 
-  if (remoteType == "drive") {
+  // more backends than Drive can hold duplicate names: setBackendFeatures
+  // offers Dedupe for them once rclone said so
+  mCanDedupe = remoteType == "drive";
+  if (mCanDedupe) {
     menuMode->addAction(ui.actionDedupe);
   }
-  //  if (remoteType == "drive" || remoteType == "b2" || remoteType =="mailru"
-  //  || remoteType =="mega" || remoteType =="pcloud" || remoteType =="yandex" )
-  //  {
   menuMode->addAction(ui.cleanup);
-  //  }
+  mToolsMenu = menuMode;
   // the tooltip says why Serve is disabled
   menuMode->setToolTipsVisible(true);
   ui.buttonTools->setMenu(menuMode);
@@ -459,8 +459,27 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
   model = new ItemModel(iconCache, remote, this);
   QObject::connect(model, &ItemModel::configLocked, this,
                    &RemoteWidget::configLocked);
+  // the preemptive loading queues hold plain indexes: one whose folder goes
+  // away (a refresh that no longer lists it, a delete, a closed root) must
+  // not be used after its item is freed
+  QObject::connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, this,
+                   &RemoteWidget::forgetRemovedRows);
   ui.tree->setModel(model);
+  // the Tier column (storage class) only for remotes that have one
+  ui.tree->hideColumn(3);
+  QObject::connect(model, &ItemModel::tierSeen, this, [this]() {
+    ui.tree->showColumn(3);
+    ui.tree->resizeColumnToContents(3);
+  });
   QTimer::singleShot(0, ui.tree, SLOT(setFocus()));
+
+  // the drives of the Windows local "remote" are no rclone remote to ask
+  if (!mIsLocal) {
+    queryBackendFeatures(remote, this,
+                         [this](const std::optional<BackendFeatures> &f) {
+                           setBackendFeatures(f);
+                         });
+  }
 
   connect(ui.tree->selectionModel(),
           SIGNAL(selectionChanged(QItemSelection, QItemSelection)),
@@ -470,6 +489,9 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
     ui.tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     ui.tree->resizeColumnToContents(1);
     ui.tree->resizeColumnToContents(2);
+    if (!ui.tree->isColumnHidden(3)) {
+      ui.tree->resizeColumnToContents(3);
+    }
   });
 
   QObject::connect(ui.tree, &QAbstractItemView::clicked, this, [=]() {
@@ -544,6 +566,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
           ui.getInfo->setDisabled(false);
           ui.cleanup->setDisabled(false);
           updateServeAction();
+          applyBackendFeatures();
           // Ctrl+L must work without a selection
           ui.actionGoToPath->setDisabled(false);
           setPathText(QString());
@@ -588,6 +611,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
           }
 
           updateServeAction();
+          applyBackendFeatures();
           ui.actionGoToPath->setDisabled(false);
           setPathText(QString());
           return;
@@ -686,6 +710,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
         }
 
         updateServeAction();
+        applyBackendFeatures();
         ui.actionGoToPath->setDisabled(false);
 
         setPathText(
@@ -820,6 +845,9 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
       }
     });
 
+    // a listing that ends while the dialog is open can take the folder out of
+    // the tree: a persistent index notices, a plain one would dangle
+    const QPersistentModelIndex folderIndex(index);
     const bool created = progress.exec() == QDialog::Accepted;
     if (timedOut) {
       process.waitForFinished(3000);
@@ -827,8 +855,8 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
           this, tr("Create folder"),
           tr("The operation timed out after %1 seconds and was cancelled.")
               .arg(RemoteOps::kMkdirTimeoutMs / 1000));
-    } else if (created) {
-      model->refresh(index);
+    } else if (created && folderIndex.isValid()) {
+      model->refresh(folderIndex);
     }
   });
 
@@ -883,6 +911,9 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
     // without this the dialog's Cancel button stays disabled while a
     // hanging rename runs
     progress.allowToClose();
+    // a listing that ends while the dialog is open can take the item out of
+    // the tree: a persistent index notices, a plain one would dangle
+    const QPersistentModelIndex renamedIndex(index);
     const bool renamed = progress.exec() == QDialog::Accepted;
 
     // An empty folder of a bucket based remote is only a marker object, which
@@ -911,8 +942,8 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
       }
     }
 
-    if (renamed) {
-      model->rename(index, name);
+    if (renamed && renamedIndex.isValid()) {
+      model->rename(renamedIndex, name);
     }
   });
 
@@ -1060,11 +1091,14 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
     }
     progress.allowToClose();
 
-    if (progress.exec() == QDialog::Accepted) {
-    }
+    // the destination may leave the tree while the copy runs
+    const QPersistentModelIndex destToRefresh(destIndex);
+    progress.exec();
 
     // Refresh
-    model->refresh(destIndex);
+    if (destToRefresh.isValid()) {
+      model->refresh(destToRefresh);
+    }
   });
 
   //!!! QObject::connect(ui.move
@@ -1225,8 +1259,11 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
     }
     progress.allowToClose();
 
-    if (progress.exec() == QDialog::Accepted) {
-    }
+    // the folders to refresh may leave the tree while the move runs
+    const QPersistentModelIndex sourceToRefresh(sourceRefreshIndex);
+    const QPersistentModelIndex destToRefresh(destIndex);
+    const QString destPath = model->path(destIndex).path();
+    progress.exec();
 
     // When the destination folder exists, or the backend cannot move a
     // directory server side, rclone moves the files one by one and leaves the
@@ -1238,7 +1275,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
     }
     if (RemoteOps::shouldCleanSource(
             isFolderMove, mRemoteType, path,
-            RemoteOps::folderMoveDest(path, model->path(destIndex).path()),
+            RemoteOps::folderMoveDest(path, destPath),
             process.state(), process.error(), process.exitStatus(),
             process.exitCode(), args)) {
       QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -1256,9 +1293,11 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
     }
 
     // Refresh
-    model->refresh(sourceRefreshIndex);
-    mSrcIndex = sourceRefreshIndex;
-    mDestIndex = destIndex;
+    if (sourceToRefresh.isValid()) {
+      model->refresh(sourceToRefresh);
+    }
+    mSrcIndex = sourceToRefresh;
+    mDestIndex = destToRefresh;
 
     // refresh folders one by one
     QTimer::singleShot(500, Qt::CoarseTimer, this, SLOT(refreshAfterMove()));
@@ -1282,10 +1321,17 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
 
       // list of rclone args for delete operations
       QList<QStringList> pDataList;
+      // every folder an item is deleted from (a selection can span several
+      // expanded folders; only the last one used to be refreshed)
+      QList<QPersistentModelIndex> parents;
 
       for (int i = 0; i < selection.count(); i++) {
 
         index = selection.at(i);
+        const QPersistentModelIndex parent(index.parent());
+        if (!parents.contains(parent)) {
+          parents.append(parent);
+        }
 
         QString path = model->path(index).path();
         QString pathMsg = isLocal ? QDir::toNativeSeparators(path) : path;
@@ -1298,10 +1344,12 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
 
       DeleteProgressDialog deleteProgress(pDataList, this, true);
       deleteProgress.allowToClose();
-      if (deleteProgress.exec() == QDialog::Accepted) {
-        model->refresh(index.parent());
-      } else {
-        model->refresh(index.parent());
+      deleteProgress.exec();
+      for (const QPersistentModelIndex &parent : parents) {
+        // a top-level row has no parent row (and cannot be deleted)
+        if (parent.isValid()) {
+          model->refresh(parent);
+        }
       }
       clearPreemptiveQueues();
     } // yes button
@@ -1418,6 +1466,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
                            process, NULL, false, true, toolTip);
     progress->expand();
     progress->allowToClose();
+    progress->deleteWhenClosed(process);
     progress->show();
   });
 
@@ -1649,6 +1698,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
     progress->expand();
     progress->allowToClose();
     //    progress->resize(566, 350);
+    progress->deleteWhenClosed(process);
     progress->show();
   });
 
@@ -1721,6 +1771,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
 
     progress->expand();
     progress->allowToClose();
+    progress->deleteWhenClosed(process);
     progress->show();
   });
 
@@ -1747,6 +1798,8 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
       }
 
       progress->allowToClose();
+      // startExport made it the parent of its process and file
+      progress->deleteWhenClosed(nullptr);
       progress->show();
     }
   });
@@ -1874,6 +1927,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
 
       progress->expand();
       progress->allowToClose();
+      progress->deleteWhenClosed(process);
       progress->show();
     }
   });
@@ -1911,6 +1965,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
 
       progress->expand();
       progress->allowToClose();
+      progress->deleteWhenClosed(process);
       progress->show();
     }
   });
@@ -1941,6 +1996,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
 
     progress->expand();
     progress->allowToClose();
+    progress->deleteWhenClosed(process);
     progress->show();
   });
 
@@ -2064,7 +2120,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
                      menu.addAction(ui.link);
                      menu.addAction(ui.export_);
                      menu.addAction(ui.actionCheck);
-                     if (remoteType == "drive") {
+                     if (mCanDedupe) {
                        menu.addAction(ui.actionDedupe);
                      }
                      menu.exec(ui.tree->viewport()->mapToGlobal(pos));
@@ -2398,6 +2454,8 @@ void RemoteWidget::preemptiveLoadingProcessor() {
 
   bool runAgain = false;
 
+  dropForgottenIndexes();
+
   setRemoteMode(ui.cb_GoogleDriveMode->currentIndex(), mRemoteType);
 
   QModelIndex tmpIndex;
@@ -2411,6 +2469,12 @@ void RemoteWidget::preemptiveLoadingProcessor() {
     for (int i = tmpCount - 1; i >= 0; i--) {
 
       tmpIndex = mPreemptiveLoadingListPending.at(i);
+
+      // a folder removed since it was queued
+      if (!tmpIndex.isValid()) {
+        mPreemptiveLoadingListPending.removeAt(i);
+        continue;
+      }
 
       if (!model->isLoading(model->index(0, 0, tmpIndex))) {
         tmpIndex = mPreemptiveLoadingListPending.takeAt(i);
@@ -2461,6 +2525,11 @@ void RemoteWidget::preemptiveLoadingProcessor() {
           // process from the bottom so last clicked folder is processed first
           QModelIndex index =
               mPreemptiveLoadingList.takeAt(mPreemptiveLoadingList.count() - 1);
+
+          // a folder removed since it was queued
+          if (!index.isValid()) {
+            continue;
+          }
 
           if (!mPreemptiveLoadingListDone.contains(index)) {
 
@@ -2656,6 +2725,11 @@ QStringList RemoteWidget::getSelectionFilteringPatterns(
 }
 
 void RemoteWidget::refreshAfterMove() {
+  // a folder that left the tree is not refreshed (an invalid index would
+  // stand for the model root: the loop below never ended on it)
+  if (!mSrcIndex.isValid() || !mDestIndex.isValid()) {
+    return;
+  }
 
   if (model->isLoading(model->index(0, 0, mSrcIndex))) {
 
@@ -2667,7 +2741,7 @@ void RemoteWidget::refreshAfterMove() {
     // start with mDestIndex and go to the top;
     QModelIndex top = mDestIndex;
     bool isAnyParentLoading = false;
-    while (!model->isTopLevel(top)) {
+    while (top.isValid() && !model->isTopLevel(top)) {
       if (model->isLoading(model->index(0, 0, top))) {
         isAnyParentLoading = true;
       }
@@ -2692,6 +2766,99 @@ void RemoteWidget::clearPreemptiveQueues() {
   mPreemptiveLoadingListPending.clear();
 
   return;
+}
+
+void RemoteWidget::forgetRemovedRows(const QModelIndex &parent, int first,
+                                     int last) {
+  // the removed items, read without model->index(): a folder never listed
+  // would start its listing from in here
+  QSet<const Item *> removed;
+  if (parent.isValid()) {
+    const Item *parentItem = static_cast<const Item *>(parent.internalPointer());
+    for (int r = first; r <= last && r < parentItem->childs.count(); ++r) {
+      removed.insert(parentItem->childs.at(r));
+    }
+  } else {
+    // the roots: the invisible root item is always listed
+    for (int r = first; r <= last; ++r) {
+      const QModelIndex top = model->index(r, 0, QModelIndex());
+      if (top.isValid()) {
+        removed.insert(static_cast<const Item *>(top.internalPointer()));
+      }
+    }
+  }
+  if (removed.isEmpty()) {
+    return;
+  }
+
+  // every queued index is alive here: the earlier removals blanked theirs
+  const auto blank = [&removed](QModelIndexList &list) {
+    for (QModelIndex &index : list) {
+      for (auto item = static_cast<const Item *>(index.internalPointer());
+           item; item = item->parent) {
+        if (removed.contains(item)) {
+          index = QModelIndex();
+          break;
+        }
+      }
+    }
+  };
+  // in place, not removed: this can run while the processor walks a queue
+  blank(mPreemptiveLoadingList);
+  blank(mPreemptiveLoadingListPending);
+  blank(mPreemptiveLoadingListDone);
+  blank(mPreemptiveLoadingListDoneNodes);
+}
+
+void RemoteWidget::dropForgottenIndexes() {
+  mPreemptiveLoadingList.removeAll(QModelIndex());
+  mPreemptiveLoadingListPending.removeAll(QModelIndex());
+  mPreemptiveLoadingListDone.removeAll(QModelIndex());
+  mPreemptiveLoadingListDoneNodes.removeAll(QModelIndex());
+}
+
+void RemoteWidget::setBackendFeatures(
+    const std::optional<BackendFeatures> &features) {
+  mFeatures = features;
+  if (!mFeatures) {
+    return;
+  }
+  const QString notSupported =
+      tr("The %1 backend does not support this").arg(mRemoteType);
+  if (!mFeatures->publicLink) {
+    ui.link->setToolTip(notSupported);
+    ui.link->setStatusTip(notSupported);
+  }
+  if (!mFeatures->about) {
+    ui.getInfo->setToolTip(notSupported);
+    ui.getInfo->setStatusTip(notSupported);
+  }
+  if (!mFeatures->cleanUp) {
+    ui.cleanup->setToolTip(notSupported);
+    ui.cleanup->setStatusTip(notSupported);
+  }
+  if (mFeatures->duplicateFiles && !mCanDedupe) {
+    mCanDedupe = true;
+    // in the Tools menu and the context menu (the old tools panel with its
+    // Dedupe button is never shown)
+    mToolsMenu->insertAction(ui.cleanup, ui.actionDedupe);
+  }
+  applyBackendFeatures();
+}
+
+void RemoteWidget::applyBackendFeatures() {
+  if (!mFeatures) {
+    return;
+  }
+  if (!mFeatures->publicLink) {
+    ui.link->setEnabled(false);
+  }
+  if (!mFeatures->about) {
+    ui.getInfo->setEnabled(false);
+  }
+  if (!mFeatures->cleanUp) {
+    ui.cleanup->setEnabled(false);
+  }
 }
 
 void RemoteWidget::updateServeAction() {

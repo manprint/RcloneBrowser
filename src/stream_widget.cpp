@@ -1,5 +1,8 @@
 #include "stream_widget.h"
 #include "command_line.h"
+#include "output_redaction.h"
+#include "rclone_process.h"
+#include "rclone_format.h"
 #include "utils.h"
 
 StreamWidget::StreamWidget(QProcess *rclone, QProcess *player,
@@ -128,15 +131,25 @@ StreamWidget::StreamWidget(QProcess *rclone, QProcess *player,
     }
   });
 
+  // rclone's stdout goes to the player: what it says is on stderr, which
+  // readyRead only reports for the read channel
+  mRclone->setReadChannel(QProcess::StandardError);
   QObject::connect(mRclone, &QProcess::readyRead, this, [=]() {
     while (mRclone->canReadLine()) {
-      ui.output->appendPlainText(mRclone->readLine().trimmed());
+      ui.output->appendPlainText(
+          redactOutput(QString::fromUtf8(mRclone->readLine()).trimmed()));
     }
   });
 
   // the end of the stream, from finished() or from an rclone that could not
   // start, which emits no finished() (the job stayed "Streaming")
   auto onRcloneEnd = [=](int status, QProcess::ExitStatus) {
+        // a last line without a newline is never a whole line for readLine
+        const QString rest =
+            QString::fromUtf8(mRclone->readAllStandardError()).trimmed();
+        if (!rest.isEmpty()) {
+          ui.output->appendPlainText(redactOutput(rest));
+        }
         mRclone->deleteLater();
         isRunning = false;
 
@@ -203,6 +216,14 @@ StreamWidget::StreamWidget(QProcess *rclone, QProcess *player,
 
 StreamWidget::~StreamWidget() {}
 
+void StreamWidget::startRclone(const QString &program,
+                               const QStringList &args) {
+  ApplyRcloneEnvironment(mRclone);
+  // ReadOnly: the stream reads rclone's stderr (a WriteOnly process could not
+  // be read, so rclone's errors never showed up), and rclone reads no stdin
+  mRclone->start(program, args, QIODevice::ReadOnly);
+}
+
 void StreamWidget::cancel() {
   if (!isRunning) {
     return;
@@ -218,14 +239,14 @@ void StreamWidget::cancel() {
 QDateTime StreamWidget::getStartDateTime() { return mStartDateTime; }
 
 void StreamWidget::updateStartFinishInfo() {
-
+  JobOutcome outcome = JobOutcome::Running;
+  if (mStatus == "1_stream_finished") {
+    outcome = JobOutcome::Ok;
+  } else if (mStatus == "2_stream_error") {
+    outcome = JobOutcome::Failed;
+  }
   ui.le_StartFinishInfo->setText(
-      "Started:   " +
-      QLocale(QLocale::English)
-          .toString(mStartDateTime, "ddd, dd/MMM/yyyy HH:mm:ss t") +
-      "              " + "Finished:  " +
-      QLocale(QLocale::English)
-          .toString(mFinishDateTime, "ddd, dd/MMM/yyyy HH:mm:ss t"));
+      startFinishHtml(mStartDateTime, mFinishDateTime, outcome));
 }
 
 QString StreamWidget::getStatus() { return mStatus; }

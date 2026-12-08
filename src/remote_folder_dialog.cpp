@@ -91,6 +91,8 @@ RemoteFolderDialog::RemoteFolderDialog(
   ui.tree->header()->setSectionsMovable(false);
 
   ui.tree->setModel(model);
+  // the storage class does not help to choose a folder
+  ui.tree->hideColumn(3);
   QTimer::singleShot(0, ui.tree, SLOT(setFocus()));
 
   ui.buttonBox->button(QDialogButtonBox::Cancel)->setDefault(true);

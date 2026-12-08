@@ -1,4 +1,5 @@
 #include "preferences_dialog.h"
+#include "job_log.h"
 #include "rclone_process.h"
 #include "rclone_version.h"
 #include "update_check.h"
@@ -385,6 +386,19 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent) {
   ui.cb_soundNotif->setChecked(
       settings->value("Settings/soundNotif", true).toBool());
 
+  const JobLogSettings jobLogs = jobLogSettings();
+  ui.cb_jobLogs->setChecked(jobLogs.enabled);
+  ui.sb_jobLogsKeepDays->setValue(jobLogs.keepDays);
+  QObject::connect(ui.pb_openJobLogs, &QPushButton::clicked, this, [this]() {
+    const QString dir = jobLogDir();
+    if (!QDir().mkpath(dir) ||
+        !QDesktopServices::openUrl(QUrl::fromLocalFile(dir))) {
+      QMessageBox::warning(this, tr("Job logs"),
+                           tr("Cannot open the folder %1")
+                               .arg(QDir::toNativeSeparators(dir)));
+    }
+  });
+
   ui.showFolderIcons->setChecked(
       settings->value("Settings/showFolderIcons", true).toBool());
   ui.showFileIcons->setChecked(
@@ -655,6 +669,14 @@ bool PreferencesDialog::getNotifyFinishedTransfers() const {
 
 bool PreferencesDialog::getSoundNotif() const {
   return ui.cb_soundNotif->isChecked();
+}
+
+bool PreferencesDialog::getJobLogs() const {
+  return ui.cb_jobLogs->isChecked();
+}
+
+int PreferencesDialog::getJobLogsKeepDays() const {
+  return ui.sb_jobLogsKeepDays->value();
 }
 
 bool PreferencesDialog::getShowFolderIcons() const {

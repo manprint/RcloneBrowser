@@ -26,8 +26,15 @@ public:
   // Writes a rendered text log of the job (rclone --log-file). Call before the
   // process starts.
   void setLogFile(const QString &path);
+  // Takes an open job log (job_log.h) the output goes to, instead of
+  // setLogFile. Call before the process starts.
+  void setJobLog(QFile *file);
+  // The command of the job as the user would type it in the native shell.
+  QString command() const { return mCommand; }
   // Tells the user which logging options the app dropped from the command.
   void noteIgnoredArgs(const QStringList &ignored);
+  // Tells the user that the job log could not be written.
+  void noteLogProblem(const QString &error);
 
 public slots:
   void cancel();
@@ -64,6 +71,7 @@ private:
   QDateTime mFinishDateTime;
   void updateProgress(const QString &name, int value, const QString &toolTip);
   void updateStartFinishInfo();
+  void closeLogFile(const QString &status);
   void appendOutputLine(const QString &text);
   void consumeProcessOutput(bool final);
   void removeProgressRow(QLabel *label);

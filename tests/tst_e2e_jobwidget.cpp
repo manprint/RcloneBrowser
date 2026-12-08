@@ -234,6 +234,61 @@ private slots:
              qPrintable(logText));
   }
 
+  // T-E2E-JOB-JOBLOG: a job log (Preferences > Job logs) gets the rendered
+  // output and a last line with the outcome; rclone's -vv echo of a
+  // credential from the environment is masked in the window and in the log.
+  void T_E2E_JOB_JOBLOG() {
+    QTemporaryDir src, dst, logDir;
+    QVERIFY(src.isValid() && dst.isValid() && logDir.isValid());
+    QVERIFY(writeFile(QDir(src.path()).filePath("a.bin"), 1024));
+    const QString secret = QStringLiteral("sekritXYZ123");
+    QProcessEnvironment env = pollutedEnv();
+    env.insert(QStringLiteral("RCLONE_S3_SECRET_ACCESS_KEY"), secret);
+
+    Job job({"copy", src.path(), dst.path(), "-vv"}, env);
+    QVERIFY(job.ta.debug);
+    auto *log = new QFile(QDir(logDir.path()).filePath("job.log"));
+    QVERIFY(log->open(QIODevice::WriteOnly | QIODevice::Text));
+    log->write("# header\n");
+    QPointer<QFile> logAlive(log);
+    job.w->setJobLog(log);
+
+    QSignalSpy spy(job.w.get(), &JobWidget::finished);
+    job.start();
+    QVERIFY(waitFinished(spy));
+    QCOMPARE(spy.at(0).at(1).toString(), QStringLiteral("finished"));
+
+    const QString out = job.output();
+    QVERIFY2(out.contains(QStringLiteral(
+                 "Setting --s3-secret-access-key *** from environment "
+                 "variable RCLONE_S3_SECRET_ACCESS_KEY=***")),
+             qPrintable(out));
+    QVERIFY2(!out.contains(secret), qPrintable(out));
+
+    QVERIFY(logAlive);
+    QVERIFY(!logAlive->isOpen());
+    QFile read(QDir(logDir.path()).filePath("job.log"));
+    QVERIFY(read.open(QIODevice::ReadOnly));
+    const QString logText = QString::fromUtf8(read.readAll());
+    QVERIFY2(logText.startsWith(QStringLiteral("# header\n")),
+             qPrintable(logText));
+    QVERIFY2(logText.contains(QStringLiteral("Copied (new)")),
+             qPrintable(logText));
+    QVERIFY2(!logText.contains(secret), qPrintable(logText));
+    const QStringList lines =
+        logText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    QVERIFY2(lines.last().startsWith(
+                 QStringLiteral("# Finished (exit code 0) at ")),
+             qPrintable(logText));
+
+    // the outcome colours the Finished date
+    auto *info = job.w->findChild<QLabel *>("le_StartFinishInfo");
+    QVERIFY(info);
+    QVERIFY2(info->text().contains(
+                 QStringLiteral("<span style=\"color:green;\">Finished:")),
+             qPrintable(info->text()));
+  }
+
   // T-E2E-JOB-CANCEL (#117)
   void T_E2E_JOB_CANCEL() {
     QTemporaryDir src, dst;
