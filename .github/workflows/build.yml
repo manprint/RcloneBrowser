@@ -201,12 +201,13 @@ jobs:
       # x86_64 kit has only the FFmpeg one, with its FFmpeg libraries. The
       # ARM64 kit also has the GStreamer one, and its FFmpeg plugin needs
       # FFmpeg 8 libraries (libavcodec.so.63) that neither the kit nor Ubuntu
-      # 24.04 has: the ARM64 AppImage keeps the GStreamer plugin only, whose
-      # libgstplay and libgstphotography come from libgstreamer-plugins-bad.
+      # 24.04 has: the ARM64 AppImage keeps the GStreamer plugin only. Its
+      # libgstplay is in libgstreamer-plugins-bad1.0-0 and its
+      # libgstphotography in libgstreamer-plugins-good1.0-0 (Ubuntu 24.04).
       - name: Multimedia plugin for the ARM64 AppImage
         if: matrix.arch == 'aarch64'
         run: |
-          sudo apt -y install libgstreamer-plugins-bad1.0-0
+          sudo apt -y install libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-good1.0-0
           rm -f "$QT_ROOT_DIR/plugins/multimedia/libffmpegmediaplugin.so"
           ls "$QT_ROOT_DIR/plugins/multimedia"
 
