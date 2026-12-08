@@ -1,12 +1,12 @@
 # Change Log
 
-## [Unreleased]
-Changes since 2.4.1: features taken from other forks of Rclone Browser (rewritten for this code base), bug fixes from a new bug-hunting review, and Qt 6.12.1 for the release builds.
+## [2.5.0] - 2026-12-08
+Changes since 2.4.1: features taken from other forks of Rclone Browser (rewritten for this code base), bug fixes from a new bug-hunting review, and Qt 6.12.1 for the release builds. The macOS build now needs macOS 14.4 or newer (13.0 before), the minimum of Qt 6.12.
 
 -   NEW: credentials are masked (`***`) in the output of transfers, mounts, streams and the progress and Delete windows: with `-vv` rclone prints the values it takes from the environment, such as the rc password of a mount or the secret key of an S3 remote set through `RCLONE_CONFIG_*` variables (idea from the totza2010 fork)
 -   NEW: Preferences, Misc, "Job logs": every transfer and mount can write its output to a file of its own in the `logs` folder of the configuration folder, credentials masked, with the command at the top and the result at the end; logs older than a number of days (30 by default) are deleted at start, and "Open folder" shows them. Off by default; a transfer with `--log-file` keeps writing to that file (idea from the totza2010 fork)
 -   NEW: the Started/Finished line of a job, mount or stream shows the finish time in green, or in red after an error (from the Nicolaius fork)
--   NEW: the window title shows the version ("Rclone Browser 2.4.1") instead of "BETA release" (from the Nicolaius fork)
+-   NEW: the window title shows the version ("Rclone Browser 2.5.0") instead of "BETA release" (from the Nicolaius fork)
 -   NEW: a remote tab shows a "Tier" column (the storage class: S3 STANDARD or GLACIER, Azure Hot or Archive, ...) as soon as a listed file has one; other remotes do not show it (idea from the xrp001 fork)
 -   NEW: a remote tab asks rclone what its backend can do, and turns off Public link, About and Cleanup where the backend has not got them (with a tooltip saying so); Dedupe is offered in the Tools and right-click menus for every backend that can hold duplicate names, not only Google Drive (idea from the totza2010 fork)
 -   NEW: Linux ARM64 (aarch64) AppImage, built on Ubuntu 24.04, so it needs glibc 2.39 or newer (from the Nicolaius fork)
@@ -15,6 +15,7 @@ Changes since 2.4.1: features taken from other forks of Rclone Browser (rewritte
 -   FIXED: the Public link, Tree, Size, About, Check, Dedupe and Export windows, with their rclone process, stayed in memory after they were closed; closing one while rclone still runs now stops rclone instead of leaving it running
 -   FIXED: Create folder, Rename, Copy, Move and Delete in a remote tab could use a row that a listing finishing at the same time had moved or removed; Delete of several items now refreshes every folder they were in, not only the last one, and a Move whose folder was gone in the meantime could freeze Rclone Browser
 -   FIXED: the file dialog crashed at its first opening when the system reported no Documents, Downloads, Desktop, Pictures, Movies or Music folder
+-   CHANGED: macOS: the release needs macOS 14.4 or newer (2.4.1 ran on 13.0), as Qt 6.12 does
 -   CHANGED: the release builds use Qt 6.12.1 (was 6.10.3), installed with aqtinstall from its development branch (3.3.0, the last release, cannot install Qt 6.11 or later); building with Qt 6.12 needs CMake 3.25 or newer, and the Linux build needs `libva2` and `libva-drm2`
 -   CHANGED: CI runs the end-to-end tests with rclone 1.76.0; `scripts/dev.sh` has a `qt612` flavor (Ubuntu 22.04 with Qt 6.12.1, as in CI)
 -   CHANGED: tests: new unit tests of the output masking, the job logs, the backend features and the progress window, and end-to-end tests of Stream and of preemptive loading over removed folders
