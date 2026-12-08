@@ -136,7 +136,7 @@ Get binaries of this fork on the [manprint releases][3] page. Each release has:
 
 The Windows zips do not include the Microsoft Visual C++ runtime: if `RcloneBrowser.exe` reports a missing `VCRUNTIME140.dll` or `MSVCP140.dll`, install the latest [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) (x64 or ARM64).
 
-Tags with a suffix such as `v2.0.0-beta.1` are published as pre-releases.
+Tags with a suffix such as `v2.0.0-beta.1` are published as pre-releases. The macOS DMG can appear some time after the other files: GitHub often has no macOS arm64 runner free, and the release is published without waiting for it.
 
 **macOS first launch:** the DMG build is ad-hoc signed and not notarized, so macOS Gatekeeper may refuse to open it. After copying *Rclone Browser.app* from the image to `/Applications`, run `xattr -dr com.apple.quarantine "/Applications/Rclone Browser.app"` once. On macOS 14 and older you can instead right-click the app and choose **Open**; on macOS 15 and later, try to open it once, then click **Open Anyway** in System Settings > Privacy & Security. Install rclone with Homebrew (`brew install rclone`) or from [rclone.org](https://rclone.org/downloads/). Homebrew's rclone cannot mount (it stops with "rclone mount is not supported on MacOS when rclone is installed via Homebrew"): to use Mount, install the rclone.org binary and [macFUSE](https://macfuse.github.io/), and select that binary in Preferences, `rclone location`. While `rclone location` is empty, Rclone Browser looks for rclone in `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`.
 
