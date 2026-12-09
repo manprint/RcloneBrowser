@@ -1,6 +1,7 @@
 # Change Log
 
-## [Unreleased]
+## [2.5.2] - 2026-12-09
+Changes since 2.5.1: options for serves, as mounts have them.
 
 -   NEW: Preferences: "Default serve options" in the General tab, default `--stats 5s --stats-one-line --log-level INFO`, used by every serve
 -   NEW: Serve: the Serve dialog has an "Extra options" tab with the default serve options and this serve's own, written as for `rclone serve <type>`. Serves run inside the backend, so the serve type's, VFS, proxy, filter and global options become parameters of `serve/start` (rclone rejects the ones the type does not know); `--log-level`, `-v`, `-vv`, `-q` and the `--stats` options act on the serve's output in the Jobs tab (the backend logs at DEBUG while a serve asks for it, and its stats count the traffic of every serve); the backend's own logging options are not used. The address, user, password and credentials (`--auth-key`, `--webui-secret`) are refused. The serve's details show its options, and Restart reuses them. The rc server's lines, which at DEBUG hold the parameters of every rc call and so the serves' passwords, never reach a serve's output
