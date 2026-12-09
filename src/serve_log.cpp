@@ -21,9 +21,14 @@ bool serveLogNamesAddress(const QString &msg, const QString &addr) {
   }
 }
 
+bool serveLogIsRcServer(const RcloneLogEvent &e) {
+  return e.source.startsWith(QLatin1String("rcserver/")) ||
+         e.source.contains(QLatin1String("/rcserver/"));
+}
+
 bool serveLogBelongsByAddress(const RcloneLogEvent &e,
                               const ServeLogTarget &t) {
-  if (e.kind == RcloneLogEvent::Kind::Text) {
+  if (e.kind == RcloneLogEvent::Kind::Text || serveLogIsRcServer(e)) {
     return false;
   }
   if (!t.id.isEmpty() && e.msg.contains(t.id)) {

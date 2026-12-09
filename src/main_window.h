@@ -157,6 +157,11 @@ private:
   // the last lines of the daemon's log: a serve's "Server started on <addr>"
   // comes before rclone's answer to serve/start, i.e. before its widget
   QList<RcloneLogEvent> mRecentDaemonLog;
+  // rcd logs at DEBUG (options/set) because a serve asked for it
+  bool mDaemonDebug = false;
+  // DEBUG for rcd while a pending or running serve (or `alsoDebug`, a start
+  // about to be made) has --log-level DEBUG or -vv, else INFO
+  void syncDaemonLogLevel(bool alsoDebug = false);
 
   bool mAlwaysShowInTray;
   bool mCloseToTray;

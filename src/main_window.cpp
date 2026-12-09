@@ -739,6 +739,7 @@ void MainWindow::setupPreferences() {
                          dialog.getTerminalCommand().trimmed());
       settings->setValue("Settings/stream", dialog.getStream());
       settings->setValue("Settings/mount", dialog.getMount());
+      settings->setValue("Settings/serve", dialog.getServe());
       settings->setValue("Settings/defaultDownloadDir",
                          dialog.getDefaultDownloadDir().trimmed());
       settings->setValue("Settings/defaultUploadDir",
@@ -1904,6 +1905,10 @@ ServeManager *MainWindow::serveManager() {
       // the serves' lines of the daemon's log go to their Jobs widgets
       connect(global.daemon, &RcloneDaemon::logEvent, this,
               [this](const RcloneLogEvent &event) {
+                // the rc calls (DEBUG): their parameters hold credentials
+                if (serveLogIsRcServer(event)) {
+                  return;
+                }
                 mRecentDaemonLog.append(event);
                 if (mRecentDaemonLog.size() > 200) {
                   mRecentDaemonLog.removeFirst();
@@ -1923,6 +1928,8 @@ ServeManager *MainWindow::serveManager() {
       ServeManager *manager = mServeManager;
       connect(global.daemon, &RcloneDaemon::stateChanged, manager,
               [this, manager](RcloneDaemon::State state) {
+                // a new rcd logs at INFO (-v) again
+                mDaemonDebug = false;
                 // the serves end with the daemon (D4)
                 if (state != RcloneDaemon::State::Running) {
                   for (ServeJobWidget *w : serveJobs()) {
@@ -1981,8 +1988,42 @@ void MainWindow::startServe(const ServeParams &p) {
     statusBar()->showMessage(tr("Serve requires the rclone backend"));
     return;
   }
+  // before the start: its first lines are already at the level it asks for
+  syncDaemonLogLevel(p.options.output.logLevel == RcloneLogLevel::Debug);
   const quint64 token = serveManager()->start(p);
   mPendingServes.insert(token, PendingServe{p, nullptr});
+}
+
+void MainWindow::syncDaemonLogLevel(bool alsoDebug) {
+  if (!global.daemon || !daemonRunning()) {
+    return;
+  }
+  bool debug = alsoDebug;
+  for (const PendingServe &ps : std::as_const(mPendingServes)) {
+    debug = debug || ps.params.options.output.logLevel == RcloneLogLevel::Debug;
+  }
+  for (ServeJobWidget *w : serveJobs()) {
+    debug = debug || (w->isRunning && w->params().options.output.logLevel ==
+                                          RcloneLogLevel::Debug);
+  }
+  if (debug == mDaemonDebug) {
+    return;
+  }
+  mDaemonDebug = debug;
+  // rcd's level is the whole process's: DEBUG while a serve asks for it
+  const QJsonObject level{
+      {QStringLiteral("LogLevel"),
+       debug ? QStringLiteral("DEBUG") : QStringLiteral("INFO")}};
+  global.daemon->client()->call(
+      QStringLiteral("options/set"),
+      QJsonObject{{QStringLiteral("main"), level}}, this,
+      [this](const RcReply &reply) {
+        if (!reply.ok) {
+          qWarning().noquote() << "options/set LogLevel failed:" << reply.error;
+          mDaemonDebug = !mDaemonDebug;
+        }
+      },
+      10000);
 }
 
 QString MainWindow::serveDisplayType(const ServeParams &p) {
@@ -2015,6 +2056,8 @@ ServeJobWidget *MainWindow::serveJobById(const QString &id) const {
 
 void MainWindow::onServeStarted(quint64 token, const ServeEntry &e) {
   const PendingServe ps = mPendingServes.take(token);
+  // after the widget below exists: it counts as a running serve
+  const auto syncLevel = qScopeGuard([this]() { syncDaemonLogLevel(); });
   if (ps.widget) {
     ps.widget->markRunning(e);
   } else if (ServeJobWidget *known = serveJobById(e.id)) {
@@ -2032,6 +2075,7 @@ void MainWindow::onServeStartFailed(quint64 token, const QString &message) {
   if (ps.widget) {
     ps.widget->markStartFailed(message);
   }
+  syncDaemonLogLevel();
 }
 
 void MainWindow::onServeListChanged(const QVector<ServeEntry> &list) {
@@ -2069,10 +2113,6 @@ ServeJobWidget *MainWindow::addServeJob(const ServeEntry &e,
       widget->appendRcloneLog(event);
     }
   }
-  if (!e.id.isEmpty()) {
-    widget->appendOutput(
-        QStringLiteral("Serving on %1 (%2)").arg(serveUrl(e), e.id));
-  }
 
   if (ui.jobs->count() == 2) {
     ui.noJobsAvailable->hide();
@@ -2093,6 +2133,7 @@ ServeJobWidget *MainWindow::addServeJob(const ServeEntry &e,
   ui.buttonSortByStatus->setEnabled(_jobsCount > 1);
 
   QObject::connect(widget, &ServeJobWidget::finished, this, [=]() {
+    syncDaemonLogLevel();
     if (--mJobCount == 0) {
       ui.tabs->setTabText(1, "Jobs");
     } else {
@@ -2138,6 +2179,7 @@ ServeJobWidget *MainWindow::addServeJob(const ServeEntry &e,
     widget->markStarting();
     ui.tabs->setTabText(1, QString("Jobs (%1)").arg(++mJobCount));
     const ServeParams params = widget->params();
+    syncDaemonLogLevel(params.options.output.logLevel == RcloneLogLevel::Debug);
     mPendingServes.insert(serveManager()->start(params),
                           PendingServe{params, widget});
     ui.buttonStopAllJobs->setEnabled(mTransferJobCount != 0);
@@ -2147,6 +2189,26 @@ ServeJobWidget *MainWindow::addServeJob(const ServeEntry &e,
 
   QObject::connect(widget, &ServeJobWidget::openUrlRequested, this,
                    [](const QUrl &url) { QDesktopServices::openUrl(url); });
+
+  // --stats: the backend's stats, which the widget turns into the serve's
+  QObject::connect(widget, &ServeJobWidget::statsRequested, this, [=]() {
+    if (!global.daemon || !daemonRunning()) {
+      return;
+    }
+    const QPointer<ServeJobWidget> guard(widget);
+    global.daemon->client()->call(
+        QStringLiteral("core/stats"), QJsonObject(), widget,
+        [guard](const RcReply &reply) {
+          if (guard && reply.ok) {
+            guard->appendStats(parseRcloneStats(reply.result));
+          }
+        },
+        10000);
+  });
+
+  if (!e.id.isEmpty()) {
+    widget->announceServing();
+  }
 
   ui.buttonStopAllJobs->setEnabled(mTransferJobCount != 0);
   ui.buttonCleanNotRunning->setEnabled(mJobCount != (ui.jobs->count() - 2) / 2);

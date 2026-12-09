@@ -98,6 +98,11 @@ QJsonObject serveStartParams(const ServeParams &p) {
     // comment), so the serve never starts and serve/* stops answering
     o.insert(QStringLiteral("authorized_keys"), QString());
   }
+  // the serve options come last, as on a command line: they win
+  for (auto it = p.options.params.constBegin();
+       it != p.options.params.constEnd(); ++it) {
+    o.insert(it.key(), it.value());
+  }
   return o;
 }
 

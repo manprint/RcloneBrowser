@@ -377,6 +377,90 @@ private slots:
     }
     QVERIFY(childKeys().isEmpty());
   }
+
+  // T-SRV-EXTRA-OPTIONS: the "Extra options" tab shows the default serve
+  // options of the preferences and takes the serve's own, which follow them;
+  // options that cannot be used block OK with the reason.
+  void T_SRV_EXTRA_OPTIONS() {
+    auto settings = GetSettings();
+    settings->remove("Settings/serve");
+    {
+      ServeDialog dlg("r:a", QStringList());
+      auto *tabs = dlg.findChild<QTabWidget *>("tabs");
+      QVERIFY(tabs);
+      QCOMPARE(tabs->count(), 2);
+      QCOMPARE(tabs->tabText(0), QString("Serve options"));
+      QCOMPARE(tabs->tabText(1), QString("Extra options"));
+      QCOMPARE(tabs->currentIndex(), 0);
+      auto *defaults = dlg.findChild<QLabel *>("defaultServeOptions");
+      QVERIFY(defaults);
+      QCOMPARE(defaults->text(),
+               QString("--stats 5s --stats-one-line --log-level INFO"));
+      QVERIFY(defaults->toolTip().startsWith("Set in preferences:"));
+      // the defaults alone
+      const ServeParams p = dlg.params();
+      QCOMPARE(p.optionTokens,
+               (QStringList{"--stats", "5s", "--stats-one-line",
+                            "--log-level", "INFO"}));
+      QCOMPARE(p.options.output.statsMs, 5000);
+      QCOMPARE(p.options.output.logLevel, RcloneLogLevel::Info);
+      QVERIFY(p.options.params.isEmpty());
+    }
+
+    settings->setValue("Settings/serve", "--log-level NOTICE --log-file x");
+    ServeDialog dlg("r:a", QStringList());
+    dlg.show();
+    auto *extra = dlg.findChild<QPlainTextEdit *>("textExtra");
+    auto *problem = dlg.findChild<QLabel *>("problem");
+    auto *ignored = dlg.findChild<QLabel *>("ignoredOptions");
+    auto *tabs = dlg.findChild<QTabWidget *>("tabs");
+    QVERIFY(extra && problem && ignored && tabs);
+    QCOMPARE(dlg.findChild<QLabel *>("defaultServeOptions")->text(),
+             QString("--log-level NOTICE --log-file x"));
+    QPushButton *ok = okButton(dlg);
+    QVERIFY(ok->isEnabled());
+    tabs->setCurrentIndex(1);
+    QVERIFY(ignored->isVisible());
+    QVERIFY(ignored->text().endsWith("--log-file x"));
+
+    // the serve's own come after the defaults: its level wins
+    extra->setPlainText("--dir-cache-time 1m\n--log-level DEBUG "
+                        "--exclude \"a b.txt\"");
+    QVERIFY(ok->isEnabled());
+    ServeParams p = dlg.params();
+    QCOMPARE(p.optionTokens,
+             (QStringList{"--log-level", "NOTICE", "--log-file", "x",
+                          "--dir-cache-time", "1m", "--log-level", "DEBUG",
+                          "--exclude", "a b.txt"}));
+    QCOMPARE(p.options.output.logLevel, RcloneLogLevel::Debug);
+    QCOMPARE(p.options.params.value("dir_cache_time"), QJsonValue("1m"));
+    QCOMPARE(p.options.params.value("exclude"), QJsonValue("a b.txt"));
+    QCOMPARE(serveStartParams(p).value("exclude"), QJsonValue("a b.txt"));
+
+    // a credential or the address is refused, with the reason
+    extra->setPlainText("--pass secret");
+    QVERIFY(!ok->isEnabled());
+    QVERIFY(problem->isVisible());
+    QCOMPARE(problem->text(),
+             QString("Extra options: --pass: use the User and Password fields"));
+    QVERIFY(!ignored->isVisible());
+    extra->setPlainText("--addr 0.0.0.0:80");
+    QVERIFY(!ok->isEnabled());
+    QCOMPARE(problem->text(),
+             QString("Extra options: --addr: use the Address field"));
+    extra->clear();
+    QVERIFY(ok->isEnabled());
+    QVERIFY(!problem->isVisible());
+
+    // a broken preference is named as such
+    settings->setValue("Settings/serve", "--stats soon");
+    ServeDialog broken("r:a", QStringList());
+    QVERIFY(!okButton(broken)->isEnabled());
+    QCOMPARE(broken.findChild<QLabel *>("problem")->text(),
+             QString("Default serve options (Preferences): --stats soon: "
+                     "invalid duration"));
+    settings->remove("Settings/serve");
+  }
 };
 
 QTEST_MAIN(TestServeWidget)

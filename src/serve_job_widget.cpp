@@ -91,6 +91,7 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
   mSource = readOnlyLine("source", mDetails);
   mUrl = readOnlyLine("url", mDetails);
   mAddress = readOnlyLine("address", mDetails);
+  mOptions = readOnlyLine("options", mDetails);
   // rich text: Started and Finished in colour (startFinishHtml)
   mStartFinishInfo = new QLabel(mDetails);
   mStartFinishInfo->setObjectName("le_StartFinishInfo");
@@ -102,6 +103,7 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
   form->addRow("Source:", mSource);
   form->addRow("URL:", mUrl);
   form->addRow("Address:", mAddress);
+  form->addRow("Options:", mOptions);
   form->addRow(QString(), mStartFinishInfo);
 
   // the serve's lines of the daemon's log, as for a mount
@@ -141,6 +143,11 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
   mMessage->setWordWrap(true);
   mMessage->setVisible(false);
   outer->addWidget(mMessage);
+
+  mStatsTimer = new QTimer(this);
+  mStatsTimer->setObjectName("statsTimer");
+  QObject::connect(mStatsTimer, &QTimer::timeout, this,
+                   [this]() { emit statsRequested(); });
 
   QObject::connect(mShowDetails, &QToolButton::toggled, this,
                    [this](bool checked) {
@@ -186,8 +193,37 @@ ServeLogTarget ServeJobWidget::logTarget() const {
 }
 
 void ServeJobWidget::appendRcloneLog(const RcloneLogEvent &event) {
+  // as rclone with --log-level: the levels below are not written
+  if (event.kind == RcloneLogEvent::Kind::Log &&
+      event.level != RcloneLogLevel::Unknown &&
+      int(event.level) < int(mParams.options.output.logLevel)) {
+    return;
+  }
   mOutput->appendPlainText(
       redactOutput(renderRcloneLogEvent(event), {mParams.user, mParams.pass}));
+}
+
+void ServeJobWidget::appendStats(const RcloneStats &stats) {
+  if (mState != State::Serving || mParams.options.output.statsMs <= 0) {
+    return;
+  }
+  // the stats of another serve or of a reset can go below the baseline
+  if (!mHaveStatsBaseline || stats.bytes < mStatsBaseline.bytes ||
+      stats.transfers < mStatsBaseline.transfers ||
+      stats.totalBytes < mStatsBaseline.totalBytes) {
+    mStatsBaseline = stats;
+    mHaveStatsBaseline = true;
+    return;
+  }
+  const QDateTime now = QDateTime::currentDateTime();
+  RcloneLogEvent e;
+  e.kind = RcloneLogEvent::Kind::Log;
+  e.time = now;
+  e.level = mParams.options.output.statsLogLevel;
+  e.msg = serveStatsText(serveStatsDelta(stats, mStatsBaseline),
+                         mParams.options.output,
+                         mStartDateTime.msecsTo(now), now);
+  appendRcloneLog(e);
 }
 
 void ServeJobWidget::appendOutput(const QString &line) {
@@ -237,6 +273,17 @@ void ServeJobWidget::adoptParams(const ServeParams &p,
   applyState();
 }
 
+void ServeJobWidget::startStats() {
+  mStatsTimer->stop();
+  mHaveStatsBaseline = false;
+  const qint64 ms = mParams.options.output.statsMs;
+  if (mState != State::Serving || ms <= 0) {
+    return;
+  }
+  mStatsTimer->start(int(qMin<qint64>(ms, 24 * 3600 * 1000)));
+  emit statsRequested();
+}
+
 void ServeJobWidget::markStarting() {
   if (!canRestart() ||
       (mState != State::Finished && mState != State::Error)) {
@@ -282,8 +329,21 @@ void ServeJobWidget::markRunning(const ServeEntry &e) {
   applyEntry();
   applyState();
   updateStartFinishInfo();
+  announceServing();
+}
+
+void ServeJobWidget::announceServing() {
+  if (mState != State::Serving) {
+    return;
+  }
   appendOutput(
       QStringLiteral("Serving on %1 (%2)").arg(serveUrl(mEntry), mEntry.id));
+  if (!mParams.options.ignored.isEmpty()) {
+    appendOutput(QStringLiteral("Options not used (the backend's log is "
+                                "shared by every serve): ") +
+                 mParams.options.ignored.join(QStringLiteral(", ")));
+  }
+  startStats();
 }
 
 void ServeJobWidget::markFinished(const QString &reason) {
@@ -293,6 +353,7 @@ void ServeJobWidget::markFinished(const QString &reason) {
   mState = State::Finished;
   isRunning = false;
   mStopping = false;
+  mStatsTimer->stop();
   mFinishDateTime = QDateTime::currentDateTime();
   appendOutput(reason.isEmpty() ? QStringLiteral("Finished") : reason);
   showMessage(reason);
@@ -308,6 +369,7 @@ void ServeJobWidget::markStartFailed(const QString &message) {
   mState = State::Error;
   isRunning = false;
   mStopping = false;
+  mStatsTimer->stop();
   mFinishDateTime = QDateTime::currentDateTime();
   appendOutput(QStringLiteral("Start failed: ") + message);
   showMessage(message);
@@ -344,6 +406,9 @@ void ServeJobWidget::applyDisplayType() {
   mInfo->setCursorPosition(0);
   mInfo->setToolTip(mInfo->text());
   mRestart->setVisible(canRestart());
+  mOptions->setText(mParams.optionTokens.join(QLatin1Char(' ')));
+  mOptions->setCursorPosition(0);
+  mOptions->setToolTip(mOptions->text());
 }
 
 void ServeJobWidget::applyEntry() {

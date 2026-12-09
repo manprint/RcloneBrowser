@@ -24,8 +24,14 @@ struct ServeLogTarget {
 // matches.
 bool serveLogNamesAddress(const QString &msg, const QString &addr);
 
-// The line names the target's address or id.
+// The line names the target's address or id. Never a line of the rc server
+// ("rcserver/rcserver.go"): at DEBUG it writes the parameters of every rc
+// call, the password of a serve/start among them, and the address a new
+// serve asks for may be one an earlier serve had.
 bool serveLogBelongsByAddress(const RcloneLogEvent &e, const ServeLogTarget &t);
+
+// A line of the rc server (its source is in "rcserver/").
+bool serveLogIsRcServer(const RcloneLogEvent &e);
 
 // The line comes from the source of a serve of this type: the directory of
 // its "source" ("webdav" in "webdav/webdav.go:567") is the type's package

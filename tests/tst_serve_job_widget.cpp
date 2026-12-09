@@ -275,6 +275,100 @@ private slots:
     w.markStartFailed("could not start serve");
     QVERIFY(output->toPlainText().endsWith("Start failed: could not start serve"));
   }
+
+  // T-SJW-OPTIONS: the serve options in the details, the log level filters
+  // rclone's lines (never the widget's own), the options not used are named,
+  // and --stats gives a stats line per answer after the baseline, until the
+  // serve ends.
+  void T_SJW_OPTIONS() {
+    ServeParams p = httpParams();
+    p.optionTokens = {"--stats", "2s", "--stats-one-line", "--log-level",
+                      "NOTICE", "--log-file", "x.log", "--dir-cache-time",
+                      "1m"};
+    p.options = parseServeOptions(p.optionTokens);
+    QVERIFY(p.options.error.isEmpty());
+    ServeJobWidget w(httpEntry(), "http", p);
+    auto *output = child<QPlainTextEdit>(w, "output");
+    auto *timer = child<QTimer>(w, "statsTimer");
+    QCOMPARE(child<QLineEdit>(w, "options")->text(),
+             QString("--stats 2s --stats-one-line --log-level NOTICE "
+                     "--log-file x.log --dir-cache-time 1m"));
+
+    QSignalSpy stats(&w, &ServeJobWidget::statsRequested);
+    QVERIFY(!timer->isActive());
+    w.announceServing();
+    QCOMPARE(stats.count(), 1);
+    QVERIFY(timer->isActive());
+    QCOMPARE(timer->interval(), 2000);
+    QVERIFY2(output->toPlainText().contains(
+                 "Options not used (the backend's log is shared by every "
+                 "serve): --log-file x.log"),
+             qPrintable(output->toPlainText()));
+
+    // NOTICE: an INFO request line is not written, a NOTICE one is
+    auto event = [](const QString &level, const QString &msg) {
+      return parseRcloneLogLine(
+          QJsonDocument(QJsonObject{{"time", "2026-12-08T21:00:00+01:00"},
+                                    {"level", level},
+                                    {"msg", msg},
+                                    {"source", "http/http.go:1"}})
+              .toJson(QJsonDocument::Compact));
+    };
+    w.appendRcloneLog(event("info", "GET from 127.0.0.1:1"));
+    w.appendRcloneLog(event("notice", "HTTP Server started"));
+    w.appendRcloneLog(event("error", "broken pipe"));
+    QVERIFY(!output->toPlainText().contains("GET from"));
+    QVERIFY(output->toPlainText().contains("NOTICE: HTTP Server started"));
+    QVERIFY(output->toPlainText().contains("ERROR : broken pipe"));
+
+    // the stats are INFO by default: hidden at NOTICE, as rclone does
+    RcloneStats base;
+    base.bytes = 1000;
+    base.totalBytes = 1000;
+    w.appendStats(base);
+    RcloneStats later = base;
+    later.bytes = 1002;
+    later.totalBytes = 1002;
+    w.appendStats(later);
+    QVERIFY(!output->toPlainText().contains("ETA"));
+
+    // at INFO the line shows the traffic since the baseline
+    p.options = parseServeOptions({"--stats", "1s", "--stats-one-line"});
+    p.options.output.logLevel = RcloneLogLevel::Info;
+    ServeJobWidget info(httpEntry(), "http", p);
+    auto *infoOut = child<QPlainTextEdit>(info, "output");
+    QSignalSpy infoStats(&info, &ServeJobWidget::statsRequested);
+    info.announceServing();
+    QCOMPARE(infoStats.count(), 1);
+    info.appendStats(base);
+    QVERIFY(!infoOut->toPlainText().contains("ETA"));
+    info.appendStats(later);
+    QVERIFY2(infoOut->toPlainText().contains(
+                 "INFO  :           2 B / 2 B, 100%, 0 B/s, ETA -"),
+             qPrintable(infoOut->toPlainText()));
+    // counters below the baseline (a reset): a new baseline, no line
+    const int lines = infoOut->blockCount();
+    info.appendStats(RcloneStats());
+    QCOMPARE(infoOut->blockCount(), lines);
+    QTRY_VERIFY_WITH_TIMEOUT(infoStats.count() >= 2, 3000);
+
+    // the end stops the stats
+    info.markFinished("Stopped");
+    QVERIFY(!child<QTimer>(info, "statsTimer")->isActive());
+    info.appendStats(later);
+    QVERIFY(infoOut->toPlainText().endsWith("Stopped"));
+
+    // a serve without options shows what the backend logs, without stats
+    ServeJobWidget plain(httpEntry(), "http", httpParams());
+    QSignalSpy plainStats(&plain, &ServeJobWidget::statsRequested);
+    plain.announceServing();
+    QCOMPARE(plainStats.count(), 0);
+    QVERIFY(!child<QTimer>(plain, "statsTimer")->isActive());
+    plain.appendRcloneLog(event("info", "GET from 127.0.0.1:1"));
+    QVERIFY(child<QPlainTextEdit>(plain, "output")->toPlainText().contains(
+        "GET from"));
+    QCOMPARE(child<QLineEdit>(plain, "options")->text(), QString());
+  }
 };
 
 QTEST_MAIN(TestServeJobWidget)

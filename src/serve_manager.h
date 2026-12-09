@@ -3,6 +3,7 @@
 #include <QQueue>
 
 #include "config_flow.h"
+#include "serve_options.h"
 
 // The webdav-webui options (the fork's process-global rc option block
 // "webdav_webui"): field defaults are the fork's. `secret` is a credential: it
@@ -32,13 +33,18 @@ struct WebuiOptions {
 // travel in the rc POST body (I-5).
 // `flavor` is the display flavor of a webdav serve (kWebuiFlavor or empty);
 // `webui` is used only for the webui flavor; a non-empty `vfsCacheMode`
-// (minimal, writes, full) is sent as "vfs_cache_mode".
+// (minimal, writes, full) is sent as "vfs_cache_mode". `optionTokens` are the
+// default serve options of the preferences followed by the dialog's Extra
+// options, as typed (no credentials: parseServeOptions refuses them), and
+// `options` what parseServeOptions made of them.
 struct ServeParams {
   QString type, fs, addr = QStringLiteral("127.0.0.1:0"), user, pass;
   bool readOnly = false;
   QString flavor;
   WebuiOptions webui;
   QString vfsCacheMode;
+  QStringList optionTokens;
+  ServeOptions options;
 };
 
 // The 19 Go field names of the "webdav_webui" block, in the table order
@@ -51,9 +57,11 @@ QJsonObject webuiOptionsBlock(const WebuiOptions &o, bool enabled);
 
 // {type, fs, addr}; "user" when not empty, "pass" when not empty, "read_only"
 // (JSON bool true) when readOnly; for sftp always "authorized_keys": "" (see
-// the .cpp); "vfs_cache_mode" when vfsCacheMode is not empty. Nothing is
-// trimmed and no other key is ever added (never a webui* key): rclone rejects
-// keys a serve type does not know.
+// the .cpp); "vfs_cache_mode" when vfsCacheMode is not empty; then every key
+// of options.params, which replaces a key above of the same name (the options
+// come last, as on a command line). Nothing is trimmed and no other key is
+// ever added (never a webui* key): rclone rejects keys a serve type does not
+// know.
 QJsonObject serveStartParams(const ServeParams &p);
 
 // A running serve as serve/list reports it. There is deliberately no password

@@ -80,12 +80,13 @@ private slots:
     QVERIFY(serveLogBelongs(ftpCmd, ftp));
     QVERIFY(!serveLogBelongs(ftpCmd, dav));
 
-    // the rc reply names the id
+    // the rc reply names the id, but the rc server's lines belong to no serve
+    // (T-SLOG-RCSERVER)
     const auto reply = line("debug",
                             "rc: \"serve/start\": reply map[addr:127.0.0.1:46231 "
                             "id:webdav-97a614e0]: <nil>",
                             "rcserver/rcserver.go:303");
-    QVERIFY(serveLogBelongs(reply, dav));
+    QVERIFY(!serveLogBelongs(reply, dav));
     QVERIFY(!serveLogBelongs(reply, http));
 
     // not a serve's: a listing of the backend, the rc server itself
@@ -135,6 +136,32 @@ private slots:
     QCOMPARE(text.kind, RcloneLogEvent::Kind::Text);
     QVERIFY(!serveLogBelongs(text, target("webdav-1", "webdav",
                                           "127.0.0.1:1234")));
+  }
+
+  // T-SLOG-RCSERVER: the rc server's lines (rcd at DEBUG) belong to no serve,
+  // even when they name its id or address: the parameters of a serve/start
+  // hold its password. The "Started serve" line of serve/rc.go does.
+  void T_SLOG_RCSERVER() {
+    const ServeLogTarget http = target("http-d4ef4125", "http",
+                                       "127.0.0.1:36193");
+    const auto params = line(
+        "debug",
+        "rc: \"serve/start\": with parameters map[addr:127.0.0.1:36193 "
+        "fs:/d pass:SECRET type:http user:u]",
+        "rcserver/rcserver.go:290");
+    const auto reply = line(
+        "debug",
+        "rc: \"serve/start\": reply map[addr:127.0.0.1:36193 "
+        "id:http-d4ef4125]: <nil>",
+        "rcserver/rcserver.go:303");
+    QVERIFY(serveLogIsRcServer(params));
+    QVERIFY(serveLogIsRcServer(reply));
+    QVERIFY(!serveLogBelongs(params, http));
+    QVERIFY(!serveLogBelongs(reply, http));
+    const auto started = line("debug", "Started serve http on 127.0.0.1:36193",
+                              "serve/rc.go:180", "Local file system at /d");
+    QVERIFY(!serveLogIsRcServer(started));
+    QVERIFY(serveLogBelongs(started, http));
   }
 };
 

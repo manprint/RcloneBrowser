@@ -322,6 +322,29 @@
             </property>
            </widget>
           </item>
+          <item row="8" column="0">
+           <widget class="QLabel" name="serveLabel">
+            <property name="text">
+             <string>Default serve options:</string>
+            </property>
+            <property name="buddy">
+             <cstring>serve</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="8" column="1">
+           <widget class="QLineEdit" name="serve">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Expanding" vsizetype="MinimumExpanding">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="toolTip">
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;options of every serve (Serve... in the remote's view), before the Extra options of the serve dialog, e.g:&lt;/p&gt;&lt;p&gt;--stats 5s --stats-one-line --log-level INFO&lt;/p&gt;&lt;p&gt;--log-level, -v, -q and the --stats options act on the serve's output in the Jobs tab, the others go to rclone serve&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+            </property>
+           </widget>
+          </item>
           <item row="11" column="0">
            <widget class="QLabel" name="label_u">
             <property name="text">
@@ -1673,6 +1696,7 @@
   <tabstop>rcloneConfBrowse</tabstop>
   <tabstop>stream</tabstop>
   <tabstop>mount</tabstop>
+  <tabstop>serve</tabstop>
   <tabstop>defaultDownloadDir</tabstop>
   <tabstop>defaultDownloadDirBrowse</tabstop>
   <tabstop>defaultUploadDir</tabstop>

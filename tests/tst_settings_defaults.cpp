@@ -34,6 +34,9 @@ private slots:
     QCOMPARE(RemotesIconScaleFromSetting("M"), 4.0);
     // the 3.2 field keeps its default next to the new widgets
     QCOMPARE(dialog.getRcloneUpdateRepo(), QString("rclone/rclone"));
+    // the serves' stats every 5 s on one line and their requests (2.5.2)
+    QCOMPARE(dialog.getServe(),
+             QString("--stats 5s --stats-one-line --log-level INFO"));
   }
 
   // T-TASK-FILTER-ARGV (#179): which text combinations keep the plain flags

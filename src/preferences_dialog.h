@@ -16,6 +16,7 @@ public:
   QString getTerminalCommand() const;
   QString getStream() const;
   QString getMount() const;
+  QString getServe() const;
   QString getDefaultDownloadDir() const;
   QString getDefaultUploadDir() const;
   QString getDefaultDownloadOptions() const;

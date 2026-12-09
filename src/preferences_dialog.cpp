@@ -2,6 +2,7 @@
 #include "job_log.h"
 #include "rclone_process.h"
 #include "rclone_version.h"
+#include "serve_options.h"
 #include "update_check.h"
 #include "utils.h"
 
@@ -254,6 +255,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent) {
 #else
   ui.mount->setText(settings->value("Settings/mount").toString());
 #endif
+  ui.serve->setText(defaultServeOptions());
 
   ui.defaultDownloadDir->setText(QDir::toNativeSeparators(
       settings->value("Settings/defaultDownloadDir").toString()));
@@ -618,6 +620,8 @@ QString PreferencesDialog::getTerminalCommand() const {
 QString PreferencesDialog::getStream() const { return ui.stream->text(); }
 
 QString PreferencesDialog::getMount() const { return ui.mount->text(); }
+
+QString PreferencesDialog::getServe() const { return ui.serve->text(); }
 
 QString PreferencesDialog::getDefaultDownloadDir() const {
   return QDir::fromNativeSeparators(ui.defaultDownloadDir->text());

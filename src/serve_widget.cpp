@@ -151,10 +151,22 @@ ServeDialog::ServeDialog(const QString &fs, const QStringList &types,
 
   buildWebuiGroup();
 
+  // the fields above in the first tab, the options as on a command line in
+  // the second one (as the mount dialog has them)
+  mTabs = new QTabWidget(this);
+  mTabs->setObjectName("tabs");
+  QWidget *general = new QWidget(mTabs);
+  general->setObjectName("serveOptions");
+  QVBoxLayout *generalLayout = new QVBoxLayout(general);
+  generalLayout->addLayout(form);
+  generalLayout->addWidget(mWebuiGroup);
+  generalLayout->addStretch(1);
+  mTabs->addTab(general, tr("Serve options"));
+  mTabs->addTab(buildExtraTab(), tr("Extra options"));
+
   QVBoxLayout *layout = new QVBoxLayout(this);
   layout->addWidget(fsLabel);
-  layout->addLayout(form);
-  layout->addWidget(mWebuiGroup);
+  layout->addWidget(mTabs);
   layout->addWidget(mProblem);
   layout->addWidget(mButtons);
 
@@ -172,6 +184,7 @@ ServeDialog::ServeDialog(const QString &fs, const QStringList &types,
     updateOk();
   });
   connect(mUser, &QLineEdit::textChanged, this, [this]() { updateOk(); });
+  connect(mExtra, &QPlainTextEdit::textChanged, this, [this]() { updateOk(); });
   connect(mPass, &QLineEdit::textChanged, this, [this]() { updateOk(); });
   for (QLineEdit *edit :
        {mSearchTimeout, mPublinkPaths, mSecret, mTokenExpiry, mResumeDir,
@@ -206,7 +219,78 @@ ServeParams ServeDialog::params() const {
     const QString mode = mVfsCacheMode->currentText();
     p.vfsCacheMode = mode == QLatin1String("off") ? QString() : mode;
   }
+  p.optionTokens = optionTokens();
+  p.options = parseServeOptions(p.optionTokens);
   return p;
+}
+
+QStringList ServeDialog::optionTokens() const {
+  return splitServeOptions(mDefaultOptions) +
+         splitServeOptions(mExtra->toPlainText());
+}
+
+QWidget *ServeDialog::buildExtraTab() {
+  QWidget *tab = new QWidget(this);
+  tab->setObjectName("extraOptions");
+
+  mDefaultOptions = defaultServeOptions();
+  QLabel *defaultsTitle = new QLabel(tr("Default serve options:"), tab);
+  defaultsTitle->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+  mDefaultOptionsLabel = new QLabel(tab);
+  mDefaultOptionsLabel->setObjectName("defaultServeOptions");
+  mDefaultOptionsLabel->setTextFormat(Qt::PlainText);
+  mDefaultOptionsLabel->setEnabled(false);
+  mDefaultOptionsLabel->setWordWrap(true);
+  mDefaultOptionsLabel->setText(
+      mDefaultOptions.isEmpty() ? tr("(none)") : mDefaultOptions);
+  mDefaultOptionsLabel->setToolTip(tr("Set in preferences:\n\n") +
+                                   mDefaultOptions);
+  QHBoxLayout *defaults = new QHBoxLayout;
+  defaults->addWidget(defaultsTitle);
+  defaults->addWidget(mDefaultOptionsLabel, 1);
+
+  mExtra = new QPlainTextEdit(tab);
+  mExtra->setObjectName("textExtra");
+  mExtra->setPlaceholderText(QStringLiteral("--dir-cache-time 1m\n"
+                                            "--vfs-cache-mode full"));
+  mExtra->setTabChangesFocus(true);
+
+  QLabel *help = new QLabel(
+      tr("<p>The options of <i>rclone serve</i> for this serve, after the "
+         "default ones: those of its type, the VFS and filter options and the "
+         "global ones (e.g. <tt>--dir-cache-time 1m</tt>, <tt>--exclude "
+         "*.tmp</tt>). <tt>--log-level</tt>, <tt>-v</tt>, <tt>-q</tt>, "
+         "<tt>--stats</tt>, <tt>--stats-one-line</tt>, "
+         "<tt>--stats-one-line-date</tt>, <tt>--stats-unit</tt> and "
+         "<tt>--stats-log-level</tt> act on the serve's output in the Jobs "
+         "tab; the stats count the traffic of every serve. See rclone's "
+         "documentation of <a href=\"https://rclone.org/commands/"
+         "rclone_serve/\">serve</a>.</p>"),
+      tab);
+  // an option is never broken at its hyphens
+  help->setText(help->text()
+                    .replace(QStringLiteral("<tt>"),
+                             QStringLiteral("<span style=\"font-family: "
+                                            "monospace; white-space: "
+                                            "nowrap\">"))
+                    .replace(QStringLiteral("</tt>"), QStringLiteral("</span>")));
+  help->setObjectName("extraHelp");
+  help->setTextFormat(Qt::RichText);
+  help->setWordWrap(true);
+  help->setOpenExternalLinks(true);
+
+  mIgnoredOptions = new QLabel(tab);
+  mIgnoredOptions->setObjectName("ignoredOptions");
+  mIgnoredOptions->setTextFormat(Qt::PlainText);
+  mIgnoredOptions->setWordWrap(true);
+  mIgnoredOptions->setVisible(false);
+
+  QVBoxLayout *layout = new QVBoxLayout(tab);
+  layout->addLayout(defaults);
+  layout->addWidget(mExtra, 1);
+  layout->addWidget(mIgnoredOptions);
+  layout->addWidget(help);
+  return tab;
 }
 
 WebuiOptions ServeDialog::webuiOptions() const {
@@ -378,6 +462,24 @@ void ServeDialog::updateOk() {
   } else {
     mWebuiUnsupported->setVisible(false);
   }
+  // the options: those of the preferences first, they are not editable here
+  const ServeOptions defaults =
+      parseServeOptions(splitServeOptions(mDefaultOptions));
+  const ServeOptions options = parseServeOptions(optionTokens());
+  if (!options.error.isEmpty()) {
+    if (problem.isEmpty()) {
+      problem = defaults.error.isEmpty()
+                    ? tr("Extra options: %1").arg(options.error)
+                    : tr("Default serve options (Preferences): %1")
+                          .arg(defaults.error);
+    }
+    ok = false;
+  }
+  mIgnoredOptions->setText(
+      tr("Not used, they belong to the backend's log: %1")
+          .arg(options.ignored.join(QStringLiteral(", "))));
+  mIgnoredOptions->setVisible(options.error.isEmpty() &&
+                              !options.ignored.isEmpty());
   mProblem->setText(problem);
   mProblem->setVisible(!problem.isEmpty());
   mButtons->button(QDialogButtonBox::Ok)->setEnabled(ok);

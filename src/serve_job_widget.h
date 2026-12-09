@@ -48,14 +48,24 @@ public:
   void markFinished(const QString &reason);
   // Starting -> Error, emits finished(); else no-op.
   void markStartFailed(const QString &message);
+  // Serving only: writes "Serving on <url> (<id>)" and the options that were
+  // not used, and starts the stats (statsRequested() at once). markRunning()
+  // calls it; the owner calls it for a widget created Serving, once its
+  // signals are connected.
+  void announceServing();
 
   // What serve_log.h matches the daemon's log lines against: the rc type
   // (webdav for webdav-webui), and the id and address once rclone answered.
   ServeLogTarget logTarget() const;
   // A line of the daemon's log that belongs to this serve, shown in the
   // output panel ("Show Output") as rclone writes it in text form; the
-  // serve's user and password are masked.
+  // serve's user and password are masked. A Log line below the level of the
+  // serve's options (params.options.output.logLevel) is dropped.
   void appendRcloneLog(const RcloneLogEvent &event);
+  // The backend's core/stats while Serving with --stats: the first answer
+  // after markRunning() is the baseline, each later one gives a stats line
+  // (serveStatsText of the difference) at the stats log level.
+  void appendStats(const RcloneStats &stats);
   // A line of Rclone Browser's own (start, stop, the end), masked the same.
   void appendOutput(const QString &line);
 
@@ -70,9 +80,14 @@ signals:
   void openUrlRequested(const QUrl &url);
   void finished();
   void closed();
+  // Serving with --stats: right after markRunning() (the baseline) and then
+  // at every interval, until the serve ends. The owner answers with
+  // appendStats().
+  void statsRequested();
 
 private:
   void applyState();
+  void startStats();
   void applyEntry();
   void applyDisplayType();
   void updateStartFinishInfo();
@@ -99,6 +114,10 @@ private:
   QLineEdit *mSource;
   QLineEdit *mUrl;
   QLineEdit *mAddress;
+  QLineEdit *mOptions;
+  QTimer *mStatsTimer;
+  bool mHaveStatsBaseline = false;
+  RcloneStats mStatsBaseline;
   QLabel *mStartFinishInfo;
   QToolButton *mShowOutput;
   QPlainTextEdit *mOutput;
