@@ -1,6 +1,7 @@
 # Change Log
 
-## [Unreleased]
+## [2.5.3] - 2026-12-11
+Changes since 2.5.2: quicker seeking in videos served by webdav-webui.
 
 -   CHANGE: Serve: "VFS cache mode" of a new webdav-webui serve starts at `full` instead of `off`: seeking in a video served from a network remote no longer reads from the remote for every step of the player (measured with a remote answering in 700 ms: 0.5 s instead of 1.8 s for a seek ahead, 0.2 s instead of 3.0 s for three steps back). The mode saved by an earlier version is kept. `full` uses disk space in rclone's cache folder
 -   NEW: Serve: "Player max retries" of webdav-webui goes down to "unlimited" (`--webui-player-max-retry -1`)
