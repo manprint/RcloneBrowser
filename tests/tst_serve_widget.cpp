@@ -220,9 +220,21 @@ private slots:
     QCOMPARE(dlg.findChild<QSpinBox *>("webuiSearchMaxDepth")->value(), 8);
     QCOMPARE(dlg.findChild<QLineEdit *>("webuiTokenExpiry")->text(),
              QString("72h"));
+    // the cache of what is read is what makes seeking quick on a remote
     QCOMPARE(dlg.findChild<QComboBox *>("vfsCacheMode")->currentText(),
-             QString("off"));
-    QVERIFY(dlg.findChild<QLabel *>("vfsHint"));
+             QString("full"));
+    QCOMPARE(dlg.params().vfsCacheMode, QString("full"));
+    QVERIFY(dlg.findChild<QLabel *>("vfsHint")->text().contains("seeking"));
+    // -1 is the player retrying without a limit, 0 not at all
+    auto *retries = dlg.findChild<QSpinBox *>("webuiPlayerMaxRetry");
+    QCOMPARE(retries->value(), 30);
+    QCOMPARE(retries->minimum(), -1);
+    retries->setValue(-1);
+    QCOMPARE(retries->text(), QString("unlimited"));
+    QCOMPARE(dlg.params().webui.playerMaxRetry, -1);
+    retries->setValue(0);
+    QCOMPARE(dlg.params().webui.playerMaxRetry, 0);
+    retries->setValue(30);
     QCOMPARE(dlg.findChild<QLineEdit *>("webuiSecret")->echoMode(),
              QLineEdit::Password);
 

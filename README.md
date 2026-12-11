@@ -640,7 +640,7 @@ The "Web interface" group of `webdav-webui` has these options: the first eight r
 | "Disk usage statistics" | `--webui-disk-stats` | off |
 | "Concurrent upload settings" | `--webui-upload-settings` | off |
 | "Show the number of entries of folders" | `--webui-dir-count` | off |
-| "VFS cache mode" | `--vfs-cache-mode` | `off` |
+| "VFS cache mode" | `--vfs-cache-mode` | `full`: what is read from the remote is kept on disk, so that seeking in a video does not read from the remote again (see below) |
 | "Search max depth" | `--webui-search-max-depth` | 8 |
 | "Search max results" | `--webui-search-max-results` | 1000 |
 | "Search timeout" | `--webui-search-timeout` | `30s` |
@@ -648,10 +648,12 @@ The "Web interface" group of `webdav-webui` has these options: the first eight r
 | "Token expiry" | `--webui-token-expiry` | `72h` |
 | "Resume folder" | `--webui-resume-dir` | empty: the `webui/resume` folder of rclone's cache folder |
 | "Resume retention" | `--webui-resume-retention` | `720h` |
-| "Player max retries" | `--webui-player-max-retry` | 30 |
+| "Player max retries" | `--webui-player-max-retry` | 30; the lowest value is "unlimited" (`-1`) and 0 turns reconnection off |
 | "Player reconnect interval (s)" | `--webui-player-reconnect-interval` | 10 |
 | "Edit max size" | `--webui-edit-max-size` | `4Mi` |
 | "Multi-zip max files" | `--webui-multi-zip-max` | 200 |
+
+"VFS cache mode" starts at `full` for a new webdav-webui serve, and a mode chosen before is kept. The player of the web interface seeks with range requests, and without a cache of what was read every one of them is a new read on the remote: with a remote which takes 700 ms to answer, a seek 30 seconds ahead took 1.8 s with `off` and 0.5 s with `full`, and three steps back 3.0 s against 0.2 s. `full` uses disk space in rclone's cache folder for what is read, which rclone frees after an hour without use; `--vfs-cache-max-size` in the "Extra options" tab puts a limit on it. For a serve of a local folder `writes` is enough: it is what resuming an interrupted upload needs, and `off` and `minimal` do not have it.
 
 "Read only" is ticked by default. For webdav, webdav-webui, ftp, sftp and s3 a client can then browse and download but not upload, change, rename or delete (rclone's `read_only` VFS option); untick it only when clients should write. http, dlna and nfs serves only ever read, whatever the box says, and a restic serve always accepts writes.
 

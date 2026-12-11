@@ -538,8 +538,13 @@ void ServeDialog::buildWebuiGroup() {
   mVfsCacheMode = new QComboBox(mWebuiGroup);
   mVfsCacheMode->setObjectName("vfsCacheMode");
   mVfsCacheMode->addItems({"off", "minimal", "writes", "full"});
+  // full is what makes seeking in a video quick on a network remote: without
+  // a cache of what was read every seek of the player is a new read there
+  mVfsCacheMode->setCurrentText("full");
   QLabel *vfsHint = new QLabel(
-      tr("writes or full is needed to resume interrupted uploads"),
+      tr("full keeps on disk what is read: seeking in a video served from a "
+         "network remote is several times quicker. writes or full is needed "
+         "to resume interrupted uploads."),
       mWebuiGroup);
   vfsHint->setObjectName("vfsHint");
   vfsHint->setWordWrap(true);
@@ -568,7 +573,11 @@ void ServeDialog::buildWebuiGroup() {
   mResumeDir = lineEdit("webuiResumeDir", QString());
   mResumeDir->setPlaceholderText(tr("rclone cache folder"));
   mResumeRetention = lineEdit("webuiResumeRetention", d.resumeRetention);
-  mPlayerMaxRetry = spinBox("webuiPlayerMaxRetry", 0, 10000, d.playerMaxRetry);
+  mPlayerMaxRetry = spinBox("webuiPlayerMaxRetry", -1, 10000, d.playerMaxRetry);
+  mPlayerMaxRetry->setSpecialValueText(tr("unlimited"));
+  mPlayerMaxRetry->setToolTip(
+      tr("How many times the player tries to reconnect when the stream "
+         "breaks. 0 turns reconnection off."));
   mPlayerReconnectInterval = spinBox("webuiPlayerReconnectInterval", 1, 3600,
                                      d.playerReconnectInterval);
   mEditMaxSize = lineEdit("webuiEditMaxSize", d.editMaxSize);
