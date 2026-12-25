@@ -1,6 +1,6 @@
 # Change Log
 
-## [Unreleased]
+## [2.6.0] - 2026-12-25
 Changes since 2.5.3: a review of the whole application for hidden bugs, with most of the work on mounts and serves, and a few features taken from other forks.
 
 Mounts:
