@@ -346,8 +346,10 @@ TransferDialog::TransferDialog(bool isDownload, bool isDrop,
         ui.uploadHeaders->clear();
         ui.s3Tags->clear();
 
-        if (!mIsMultiItem || mIsEditMode) {
-          //          ui.textInclude->clear();
+        // several selected items, and a saved task with them, are chosen by
+        // these rules: without them the whole parent folder would be sent
+        if (!mIsMultiItem && !mIsEditMode) {
+          ui.textFilter->clear();
         }
 
         rcloneCmdUpdate();

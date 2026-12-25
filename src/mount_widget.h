@@ -34,6 +34,9 @@ public:
   // How long the post-mount script waits for the mount after rclone reported
   // its rc address, on systems where the mount can be seen.
   void setScriptWaitLimit(int ms) { mScriptWaitMs = ms; }
+  // This mount replaces one which ended by itself: it counts as lost also when
+  // it ends before the folder is mounted (the network may still be down).
+  void setReplacesLost() { mReplacesLost = true; }
 
 public slots:
   void cancel();
@@ -49,6 +52,9 @@ signals:
   void closed();
   // the user wants an ended mount again, with the same arguments
   void remountRequested();
+  // rclone ended by itself, not after an unmount and not because it was told
+  // to; comes after finished(), when the folder is free again
+  void lost();
 
 private:
   Ui::MountWidget ui;
@@ -58,6 +64,7 @@ private:
   bool mUnmounting = false;
   // rclone was told to end by us, not by the unmount
   bool mStopped = false;
+  bool mReplacesLost = false;
   // the mount point without links, and how many file systems were mounted there
   // before this one (mountsAt)
   QString mMountPath;
@@ -117,6 +124,10 @@ private:
 #if !defined(Q_OS_WIN32)
   void runUnmount(const QStringList &command);
 #endif
+  // whether this end of rclone is one the user did not ask for
+  bool isLost(int status, QProcess::ExitStatus exitStatus) const;
+  // emits lost() once the dead mount rclone left behind is gone
+  void reportLost();
   // the folder is free: rclone has nothing left to do and must end
   void endAfterUnmount();
 };

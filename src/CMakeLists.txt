@@ -96,6 +96,7 @@ set(OTHER
   remote_list_layout.h
   rclone_process.h
   mount_launch.h
+  sleep_inhibitor.h
   job_options.h
   global.h
   qcronfield.h
@@ -137,6 +138,7 @@ set(SOURCE
   remote_ops.cpp
   rclone_process.cpp
   mount_launch.cpp
+  sleep_inhibitor.cpp
   transfer_monitor.cpp
   job_options.cpp
   list_of_job_options.cpp

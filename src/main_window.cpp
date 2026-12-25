@@ -1186,6 +1186,16 @@ void MainWindow::setupListSignalsAndIcons() {
   QObject::connect(ListOfJobOptions::getInstance(),
                    &ListOfJobOptions::tasksListUpdated, this,
                    &MainWindow::listTasks);
+  // queued: the dialog that saves may still be open
+  QObject::connect(
+      ListOfJobOptions::getInstance(), &ListOfJobOptions::saveFailed, this,
+      [this](const QString &reason) {
+        QMessageBox::warning(this, tr("Tasks"),
+                             tr("The tasks could not be saved. The last change "
+                                "is lost when Rclone Browser ends.\n\n%1")
+                                 .arg(reason));
+      },
+      Qt::QueuedConnection);
 
   mUploadIcon = mArrowUpIcon;
   mDownloadIcon = mArrowDownIcon;
@@ -2662,20 +2672,26 @@ bool MainWindow::withBackend(const std::function<void()> &then) {
   return true;
 }
 
-void MainWindow::restartCrashedDaemon() {
+bool MainWindow::mayRestart(QList<QElapsedTimer> &restarts) {
   const qint64 kWindowMs = 10 * 60 * 1000;
   const int kMaxRestarts = 3;
-  while (!mDaemonRestarts.isEmpty() &&
-         mDaemonRestarts.first().hasExpired(kWindowMs)) {
-    mDaemonRestarts.removeFirst();
+  while (!restarts.isEmpty() && restarts.first().hasExpired(kWindowMs)) {
+    restarts.removeFirst();
   }
-  if (mAppQuittingStatus || mDaemonRestarts.size() >= kMaxRestarts) {
-    mServesToRestart.clear();
-    return;
+  if (restarts.size() >= kMaxRestarts) {
+    return false;
   }
   QElapsedTimer now;
   now.start();
-  mDaemonRestarts << now;
+  restarts << now;
+  return true;
+}
+
+void MainWindow::restartCrashedDaemon() {
+  if (mAppQuittingStatus || !mayRestart(mDaemonRestarts)) {
+    mServesToRestart.clear();
+    return;
+  }
   QTimer::singleShot(2000, this, [this]() {
     if (!mAppQuittingStatus && !mQuitNow &&
         mDaemon->state() == RcloneDaemon::State::Failed) {
@@ -3025,6 +3041,9 @@ void MainWindow::addTransfer(const QString &message, const QString &source,
 #if defined(Q_OS_MACOS)
           mMacOsPowerSaving->resumePowerSaving();
 #endif
+#if defined(Q_OS_LINUX)
+          mSleepInhibitor.stop();
+#endif
           // run custom script
           auto settings = GetSettings();
           QString transferOffScript =
@@ -3337,6 +3356,9 @@ void MainWindow::addTransfer(const QString &message, const QString &source,
 #if defined(Q_OS_MACOS)
   mMacOsPowerSaving->suspendPowerSaving();
 #endif
+#if defined(Q_OS_LINUX)
+  mSleepInhibitor.start();
+#endif
 
   // run custom script
   auto settings = GetSettings();
@@ -3392,10 +3414,10 @@ QStringList MainWindow::mountArgsWithDefaults(const QStringList &args) {
   return withDefaultMountOptions(args, defaults) + GetRcloneConf();
 }
 
-void MainWindow::addNewMount(const QString &remote, const QString &folder,
-                             const QString &remoteType, const QStringList &args,
-                             const QString &script, const QString &uniqueId,
-                             const QString &info) {
+MountWidget *MainWindow::addNewMount(
+    const QString &remote, const QString &folder, const QString &remoteType,
+    const QStringList &args, const QString &script, const QString &uniqueId,
+    const QString &info) {
 
   if (remoteType == "") {
   }
@@ -3490,9 +3512,16 @@ void MainWindow::addNewMount(const QString &remote, const QString &folder,
   });
 
   // an ended mount is started again as it was, and leaves the list
-  QObject::connect(widget, &MountWidget::remountRequested, this, [=]() {
-    addNewMount(remote, folder, remoteType, args, script, uniqueId, info);
+  const auto remount = [=]() {
+    MountWidget *next =
+        addNewMount(remote, folder, remoteType, args, script, uniqueId, info);
     emit widget->closed();
+    return next;
+  };
+  QObject::connect(widget, &MountWidget::remountRequested, this,
+                   [remount]() { remount(); });
+  QObject::connect(widget, &MountWidget::lost, this, [=]() {
+    remountLater(widget, folder, [remount]() { remount()->setReplacesLost(); });
   });
 
   mount->setProcessEnvironment(ml.env);
@@ -3501,6 +3530,44 @@ void MainWindow::addNewMount(const QString &remote, const QString &folder,
   ui.buttonStopAllJobs->setEnabled(mTransferJobCount != 0);
   ui.buttonCleanNotRunning->setEnabled(mJobCount != (ui.jobs->count() - 2) / 2);
   sortJobs();
+  return widget;
+}
+
+void MainWindow::remountLater(MountWidget *mount, const QString &folder,
+                              const std::function<void()> &remount) {
+  if (mAppQuittingStatus || mQuitNow) {
+    return;
+  }
+  QList<QElapsedTimer> &restarts = mMountRestarts[folder];
+  if (!mayRestart(restarts)) {
+    showMountLost(tr("The mount %1 ended again. Rclone Browser does not try "
+                     "it any more, see its output in the Jobs tab.")
+                      .arg(folder));
+    return;
+  }
+  // 5 s, 15 s, 45 s: the network may need a while to come back
+  int delay = 5000;
+  for (qsizetype i = 1; i < restarts.size(); ++i) {
+    delay *= 3;
+  }
+  showMountLost(tr("The mount %1 ended by itself. It is mounted again in %2 "
+                   "seconds.")
+                    .arg(folder)
+                    .arg(delay / 1000));
+  const QPointer<MountWidget> alive(mount);
+  QTimer::singleShot(delay, this, [this, alive, remount]() {
+    if (alive && !alive->isRunning && !mAppQuittingStatus && !mQuitNow) {
+      remount();
+    }
+  });
+}
+
+// In the status bar, and as a notification when the window is not in view.
+void MainWindow::showMountLost(const QString &message) {
+  statusBar()->showMessage(message, 15000);
+  if (!isActiveWindow() && mSystemTray.isVisible()) {
+    mSystemTray.showMessage(tr("Mount"), message, QSystemTrayIcon::Warning);
+  }
 }
 
 void MainWindow::addStream(const QString &remote, const QString &rawStream,

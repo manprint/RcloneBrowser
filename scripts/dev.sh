@@ -14,6 +14,7 @@ Commands:
   test      run ctest -L unit (arguments after -- are passed to ctest)
   e2e       run ctest -L e2e  (arguments after -- are passed to ctest)
   servers   run ctest -L servers against isolated sftp/ftp/webdav/s3 containers on an --internal network
+  fuse      run the mount tests with real FUSE mounts (host /dev/fuse and fusermount3)
   smoke     start the app offscreen for 10s and check that it stays alive
   fixtures  record rclone fixtures with scripts/record-fixtures.sh
   shell     interactive bash in the container
@@ -30,7 +31,7 @@ case "$1" in -h|--help|help) usage; exit 0 ;; esac
 
 CMD=$1; shift
 case "$CMD" in
-  image|server-images|build|test|e2e|servers|smoke|fixtures|shell) ;;
+  image|server-images|build|test|e2e|fuse|servers|smoke|fixtures|shell) ;;
   *) echo "dev.sh: unknown command: $CMD" >&2; usage >&2; exit 64 ;;
 esac
 
@@ -138,6 +139,7 @@ case "$CMD" in
     fi
     INNER="ctest --test-dir $BDIR -L e2e --output-on-failure$QEXTRA"
     ;;
+  fuse) INNER="$BDIR/tests/tst_e2e_mount$QEXTRA" ;;
   servers) INNER="ctest --test-dir $BDIR -L servers --output-on-failure$QEXTRA" ;;
   smoke)
     INNER="export XDG_CONFIG_HOME=\$(mktemp -d); QT_QPA_PLATFORM=offscreen $BDIR/build/rclone-browser > /tmp/smoke.log 2>&1 & pid=\$!; sleep 10; if kill -0 \$pid 2>/dev/null; then echo 'smoke: alive after 10s'; kill \$pid; exit 0; else cat /tmp/smoke.log; exit 1; fi"
@@ -214,6 +216,24 @@ if [ "$CMD" = servers ]; then
   cpid=$!
   wait "$cpid" || rc=$?
   exit "$rc"
+fi
+
+if [ "$CMD" = fuse ]; then
+  # The images have no fusermount: the one of the host is mounted read-only. It
+  # is setuid there and may mount only as root in the container.
+  FUSERMOUNT=$(command -v fusermount3 || true)
+  if [ -z "$FUSERMOUNT" ] || [ ! -e /dev/fuse ]; then
+    echo "dev.sh: fuse needs /dev/fuse and fusermount3 on the host" >&2
+    exit 2
+  fi
+  exec docker run --rm --network none --user 0 \
+    --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+    -e HOME=/tmp/home -e RCLONE_CONFIG=/tmp/home/rclone-empty.conf \
+    -e QT_QPA_PLATFORM=offscreen -e RB_TEST_FUSE=1 \
+    -e RB_TEST_RCLONE=/opt/rclone/rclone \
+    -v "$ROOT:/src:ro" -v "$RB_RCLONE:/opt/rclone/rclone:ro" \
+    -v "$FUSERMOUNT:/usr/bin/fusermount3:ro" -w /src \
+    "$IMAGE" bash -c "mkdir -p /tmp/home && : > /tmp/home/rclone-empty.conf && $INNER"
 fi
 
 # I-9: the container never sees the host HOME or rclone config; RCLONE_CONFIG points to an empty file.

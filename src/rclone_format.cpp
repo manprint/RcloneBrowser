@@ -49,6 +49,23 @@ QString formatDuration(std::optional<qint64> seconds) {
   return r;
 }
 
+QString formatEta(std::optional<qint64> seconds, const QDateTime &now) {
+  const QString left = formatDuration(seconds);
+  // rclone answers with centuries when almost nothing moves
+  constexpr qint64 kMaxSeconds = 365 * qint64(86400);
+  if (!seconds || *seconds <= 0 || *seconds > kMaxSeconds) {
+    return left;
+  }
+  const QDateTime end = now.addSecs(*seconds);
+  const QLocale locale;
+  QString when = locale.toString(end.time(), QLocale::ShortFormat);
+  if (end.date() != now.date()) {
+    when = locale.toString(end.date(), QLocale::ShortFormat) +
+           QLatin1Char(' ') + when;
+  }
+  return left + QStringLiteral(" (") + when + QLatin1Char(')');
+}
+
 QString formatElapsed(double seconds) {
   return formatDuration(qint64(seconds));
 }

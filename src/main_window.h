@@ -5,12 +5,14 @@
 #include "pch.h"
 #include "rclone_log.h"
 #include "serve_manager.h"
+#include "sleep_inhibitor.h"
 #include "ui_main_window.h"
 #ifdef Q_OS_MACOS
 #include "mac_os_power_saving.h"
 #endif
 
 class JobWidget;
+class MountWidget;
 class RcloneDaemon;
 class ServeJobWidget;
 class ServeManager;
@@ -55,10 +57,11 @@ private slots:
   void addStream(const QString &remote, const QString &stream,
                  const QString &remoteType, const QString &fileName);
 
-  void addNewMount(const QString &remote, const QString &folder,
-                   const QString &remoteType, const QStringList &args,
-                   const QString &script, const QString &uniqueId,
-                   const QString &info);
+  // returns the widget of the mount in the Jobs tab
+  MountWidget *addNewMount(const QString &remote, const QString &folder,
+                           const QString &remoteType, const QStringList &args,
+                           const QString &script, const QString &uniqueId,
+                           const QString &info);
 
   void addScheduler(const QString &taskId, const QString &taskName,
                     const QStringList &args);
@@ -176,6 +179,19 @@ private:
   bool mDaemonRan = false;
   // when it was started again by itself, for the limit in time
   QList<QElapsedTimer> mDaemonRestarts;
+  // the same for the mounts which ended by themselves, by folder
+  QHash<QString, QList<QElapsedTimer>> mMountRestarts;
+  // starts the ended mount again a bit later, not more than three times in ten
+  // minutes; `remount` is not called when the mount was closed meanwhile
+  void remountLater(MountWidget *mount, const QString &folder,
+                    const std::function<void()> &remount);
+  void showMountLost(const QString &message);
+  // counts one more restart in `restarts`, or returns false when there were
+  // three in the last ten minutes
+  static bool mayRestart(QList<QElapsedTimer> &restarts);
+#if defined(Q_OS_LINUX)
+  SleepInhibitor mSleepInhibitor; // held while transfers run
+#endif
   // the serves that ended with the daemon; started again with the next one
   QList<QPointer<ServeJobWidget>> mServesToRestart;
   // DEBUG for rcd while a pending or running serve (or `alsoDebug`, a start

@@ -20,6 +20,8 @@ constexpr int kUploadsIntervalMs = 10000;
 constexpr int kRcAddressWaitMs = 3000;
 // how long rclone may run on after the folder was unmounted
 constexpr int kEndAfterUnmountMs = 30000;
+// where the mount cannot be seen, one which ends sooner never worked
+constexpr int kWorkedMs = 30000;
 
 // The path the system lists for a file system mounted at `folder`.
 QString mountPathOf(const QString &folder) {
@@ -354,7 +356,8 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
 
   // the end of the mount, from finished() or from an rclone that could not
   // start, which emits no finished() (the mount stayed "Mounted")
-  auto onMountEnd = [=](int status, QProcess::ExitStatus) {
+  auto onMountEnd = [=](int status, QProcess::ExitStatus exitStatus) {
+        const bool lostMount = isLost(status, exitStatus);
         // a last line without a newline is never a whole line for readLine
         const QString rest = QString::fromUtf8(mProcess->readAll()).trimmed();
         if (!rest.isEmpty()) {
@@ -364,7 +367,8 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
         isRunning = false;
         // an rclone stopped by the user (it was not mounted yet, or it stayed
         // after the unmount) ends with an error code of its own
-        const bool ok = status == 0 || mStopped;
+        const bool ok =
+            (status == 0 && exitStatus == QProcess::NormalExit) || mStopped;
         mUnmounting = false;
         mReadyTimer->stop();
         mUploadsTimer->stop();
@@ -431,6 +435,9 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
           mLogFile->close();
         }
         emit finished();
+        if (lostMount) {
+          reportLost();
+        }
       };
   QObject::connect(
       mProcess,
@@ -715,6 +722,57 @@ void MountWidget::endAfterUnmount() {
       }
     });
   });
+}
+
+bool MountWidget::isLost(int status, QProcess::ExitStatus exitStatus) const {
+  if (mUnmounting || mStopped) {
+    return false;
+  }
+  if (exitStatus == QProcess::NormalExit &&
+      (status == 0 || status == 128 + 2 || status == 128 + 15)) {
+    // unmounted by another program, or stopped with a signal (SIGINT, SIGTERM)
+    return false;
+  }
+  if (mReplacesLost) {
+    return true;
+  }
+  return mMounted &&
+         (mMountsBefore >= 0 ||
+          mStartDateTime.msecsTo(QDateTime::currentDateTime()) >= kWorkedMs);
+}
+
+void MountWidget::reportLost() {
+#if !defined(Q_OS_WIN32)
+  // a killed rclone leaves its mount in the list of the system: every access
+  // fails ("Transport endpoint is not connected"), a new mount there too
+  if (mMountsBefore >= 0 && mountsAt(mMountPath) > mMountsBefore) {
+    const QStringList command = fuseForceUnmountCommand(mFolder);
+    auto *process = new QProcess(this);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    QObject::connect(process, &QProcess::finished, this,
+                     [this, process](int status, QProcess::ExitStatus) {
+                       process->deleteLater();
+                       if (status != 0) {
+                         appendOutput("Unmount error: " +
+                                          QString::fromLocal8Bit(
+                                              process->readAll())
+                                              .trimmed(),
+                                      false);
+                       }
+                       emit lost();
+                     });
+    QObject::connect(process, &QProcess::errorOccurred, this,
+                     [this, process](QProcess::ProcessError error) {
+                       if (error == QProcess::FailedToStart) {
+                         process->deleteLater();
+                         emit lost();
+                       }
+                     });
+    process->start(command.first(), command.mid(1));
+    return;
+  }
+#endif
+  emit lost();
 }
 
 void MountWidget::showUnmountFailed(const QString &code,

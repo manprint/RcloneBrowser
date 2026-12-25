@@ -172,7 +172,7 @@ JobWidget::JobWidget(QProcess *process, const QString &info,
     ui.size->setText(formatBytes(stats.bytes) + QStringLiteral(", ") + percent);
     ui.totalsize->setText(formatBytes(stats.totalBytes));
     ui.bandwidth->setText(formatRate(stats.speed));
-    ui.eta->setText(formatDuration(stats.eta));
+    ui.eta->setText(formatEta(stats.eta, QDateTime::currentDateTime()));
     ui.transferred->setText(
         QStringLiteral("%1 / %2, %3")
             .arg(stats.transfers)

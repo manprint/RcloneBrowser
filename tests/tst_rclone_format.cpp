@@ -54,6 +54,26 @@ private slots:
     QCOMPARE(formatElapsed(65.9), QStringLiteral("1m5s"));
   }
 
+  // T-FMT-ETA: the time left with the time of the end
+  void T_FMT_ETA() {
+    const QDateTime now(QDate(2026, 12, 25), QTime(21, 30));
+    const QLocale locale;
+    const auto time = [&locale](int h, int m) {
+      return locale.toString(QTime(h, m), QLocale::ShortFormat);
+    };
+    QCOMPARE(formatEta(std::nullopt, now), QStringLiteral("-"));
+    QCOMPARE(formatEta(0, now), QStringLiteral("0s"));
+    QCOMPARE(formatEta(1500, now),
+             QStringLiteral("25m0s (%1)").arg(time(21, 55)));
+    // the next day is named
+    QCOMPARE(formatEta(4 * 3600, now),
+             QStringLiteral("4h0m0s (%1 %2)")
+                 .arg(locale.toString(QDate(2026, 12, 26), QLocale::ShortFormat),
+                      time(1, 30)));
+    // nothing moves: no date in the far future
+    QCOMPARE(formatEta(qint64(9223372036), now), formatDuration(9223372036));
+  }
+
   // T-FMT-PERCENT
   void T_FMT_PERCENT_data() {
     QTest::addColumn<qint64>("part");

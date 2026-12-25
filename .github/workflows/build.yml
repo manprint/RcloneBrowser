@@ -164,7 +164,7 @@ jobs:
       - name: Download rclone for the e2e tests
         run: |
           set -euo pipefail
-          RCLONE_VERSION=v1.76.0
+          RCLONE_VERSION=v1.76.1
           BASE_URL="https://downloads.rclone.org/${RCLONE_VERSION}"
           ZIP="rclone-${RCLONE_VERSION}-linux-${{ matrix.rclone_arch }}.zip"
           mkdir -p "$RUNNER_TEMP/rclone-download" "$RUNNER_TEMP/rclone"
