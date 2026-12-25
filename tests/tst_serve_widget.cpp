@@ -457,6 +457,32 @@ private slots:
   // T-SRV-EXTRA-OPTIONS: the "Extra options" tab shows the default serve
   // options of the preferences and takes the serve's own, which follow them;
   // options that cannot be used block OK with the reason.
+  // The fields of webdav-webui are shown whole: the dialog grows for them, but
+  // never beyond the screen, where the fields scroll instead.
+  void T_SRV_FITS_SCREEN() {
+    ServeDialog dlg("r:a", {"http", "webdav", "webdav-webui"});
+    dlg.setWebuiSupport(ServeManager::WebuiSupport::Yes);
+    auto *scroll = dlg.findChild<QScrollArea *>("serveOptionsScroll");
+    auto *hint = dlg.findChild<QLabel *>("vfsHint");
+    auto *advanced = dlg.findChild<QToolButton *>("webuiAdvancedToggle");
+    QVERIFY(scroll && hint && advanced);
+    dlg.show();
+    const int screenHeight = dlg.screen()->availableGeometry().height();
+    dlg.findChild<QComboBox *>("type")->setCurrentText("webdav-webui");
+    QTRY_VERIFY(hint->isVisible() &&
+                hint->height() >= hint->heightForWidth(hint->width()));
+    QVERIFY(dlg.height() <= screenHeight);
+
+    advanced->setChecked(true);
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() == 0 ||
+                dlg.frameGeometry().height() >= screenHeight);
+    QVERIFY(dlg.frameGeometry().height() <= screenHeight);
+    QVERIFY(dlg.minimumSizeHint().height() < 500);
+    // the buttons are inside the dialog
+    auto *buttons = dlg.findChild<QDialogButtonBox *>();
+    QVERIFY(dlg.rect().contains(buttons->geometry()));
+  }
+
   void T_SRV_EXTRA_OPTIONS() {
     auto settings = GetSettings();
     settings->remove("Settings/serve");

@@ -1,5 +1,53 @@
 # Change Log
 
+## [Unreleased]
+Changes since 2.5.3: a review of the whole application for hidden bugs, with most of the work on mounts and serves, and a few features taken from other forks.
+
+Mounts:
+
+-   NEW: a mount is shown as "Mounting" until its folder really is mounted (Linux; it said "Mounted" as soon as rclone started). The post-mount script waits for it, 60 seconds at most: it used to run while the folder was still empty
+-   NEW: a mount whose rclone ends by itself (killed, crashed) is mounted again after 5, 15 and 45 seconds, at most three times in ten minutes; the dead mount it leaves in the folder ("Transport endpoint is not connected") is removed first (idea from the RcloneBrowserNG fork). An ended mount also has a button that mounts it again
+-   NEW: files the VFS cache has not uploaded yet are shown in the row of the mount or serve, and Unmount, Stop and Quit warn about them (idea from the RcloneBrowserNG fork)
+-   NEW: "Force unmount", offered after an unmount that failed because the mount is in use; the reason fusermount gives is shown in the output of the mount
+-   CHANGED: the options of a mount win over the "Default mount options" of the Preferences. The defaults came last, so their `--vfs-cache-mode writes` replaced the cache mode chosen in the Mount dialog
+-   CHANGED: a new mount has the remote control on ("0", a free port), which "Refresh cache" and the pending uploads need; empty the field to turn it off
+-   FIXED: a mount with `--log-file` or a quiet `--log-level` in its options never ran its post-mount script, had no "Refresh cache", and could not be unmounted on Windows
+-   FIXED: `~/folder` as a mount point made a folder named "~", and spaces around the mount point were kept; a missing mount folder can be created from the dialog
+-   FIXED: mounts started with the application failed when the configuration has a password: they now wait until it was entered
+
+Serves:
+
+-   NEW: Serve: "VFS cache max size" for webdav-webui, whose `full` cache could fill the disk
+-   NEW: Serve: the dialog remembers the last type, address, user and "read only" (with "remember last options" on), never the password
+-   NEW: when the rclone backend crashes it is started again, at most three times in ten minutes, and the serves which ran are started again with it; the same after the rclone or configuration path was changed in the Preferences, which ended every serve silently
+-   FIXED: Serve: with `--cert` and `--key` or `--baseurl` in the extra options, the address to open and copy was wrong (always `http://`, no base URL)
+-   FIXED: Serve: with a backend that had failed to start, Serve and Restart only showed a message until the next start of the application: they start the backend now. A slow start gets 30 seconds instead of 10
+-   FIXED: Serve: stopping or starting a serve could time out while large folders were being listed
+-   FIXED: Serve: the dialog cut the note under the cache mode of webdav-webui, and with "Advanced" open it needed a screen of more than 900 pixels to reach its buttons: it grows as far as the screen allows, then the fields scroll
+-   CHANGED: Serve: an idle serve no longer writes the same statistics line every 5 seconds, which pushed the useful lines out of its output
+
+Quitting and transfers:
+
+-   FIXED: Quit in the tray menu did not wait for the mounts to be unmounted: it killed rclone, and a dead mount could stay in the folder. All ways to quit now do the same, and closing the window twice no longer asks twice
+-   FIXED: when a mount could not be unmounted and Quit was given up, the serves were shown as ended while they still ran
+-   CHANGED: stopping a transfer lets rclone end by itself for up to 3 seconds (Linux, macOS, BSD), so it removes its partial files and the lock of a bisync; it was killed at once
+-   NEW: the computer does not go to sleep while transfers run on Linux too (through systemd), as on Windows and macOS (idea from the RcloneExplorer fork)
+-   NEW: the ETA of a job also shows the time of the end (idea from the RcloneBrowserNG fork)
+
+Remotes, tasks and performance:
+
+-   FIXED: Google Drive: with two tabs in different modes (own files, shared with me, trash), opening a folder in one tab used the mode of the other; a file dropped on a tab always used "own files"
+-   FIXED: large remotes with preemptive loading on made the window freeze: its lists of folders were searched from the start for every folder
+-   FIXED: with two schedules for the same task, the list of tasks could lose another task from view
+-   FIXED: jobs with the same status changed places every time the Jobs tab was sorted
+-   FIXED: with white icons the texts of the scheduler were black on dark
+-   FIXED: a warning tells when the tasks could not be saved (disk full, read-only folder); nobody was told
+-   FIXED: Export tells when the list could not be written completely (disk full)
+-   FIXED: spaces around the rclone and configuration paths in the Preferences are ignored, as "Test" already did; "Restore Defaults" of a transfer also clears the filter rules
+-   FIXED: the output of a mount or stream is limited to its last 10000 lines (a verbose mount used more and more memory); the job log keeps everything
+-   CHANGED: the update check uses HTTP/1.1
+-   CHANGED: CI runs the end-to-end tests with rclone 1.76.1; `scripts/dev.sh fuse` runs the mount tests with real FUSE mounts
+
 ## [2.5.3] - 2026-12-11
 Changes since 2.5.2: quicker seeking in videos served by webdav-webui.
 

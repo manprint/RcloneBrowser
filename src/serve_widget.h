@@ -39,6 +39,9 @@ public:
   // read-only choice (never the password), then closes with Accepted.
   void accept() override;
 
+protected:
+  void showEvent(QShowEvent *event) override;
+
 private:
   QString type() const;
   QStringList optionTokens() const;
@@ -52,6 +55,8 @@ private:
   void applyRules();
   void updateWarning();
   void updateOk();
+  void fitHeightLater();
+  void fitHeight();
 
   QString mFs;
   QString mLastDefaultAddr;
@@ -65,6 +70,7 @@ private:
   QLabel *mProblem;
   QDialogButtonBox *mButtons;
   QTabWidget *mTabs = nullptr;
+  QScrollArea *mScroll = nullptr;
   QString mDefaultOptions;
   QLabel *mDefaultOptionsLabel = nullptr;
   QPlainTextEdit *mExtra = nullptr;

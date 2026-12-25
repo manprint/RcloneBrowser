@@ -161,7 +161,18 @@ ServeDialog::ServeDialog(const QString &fs, const QStringList &types,
   generalLayout->addLayout(form);
   generalLayout->addWidget(mWebuiGroup);
   generalLayout->addStretch(1);
-  mTabs->addTab(general, tr("Serve options"));
+  // with the web interface's advanced options the fields are higher than a
+  // small screen, which must not push the buttons out of it
+  mScroll = new QScrollArea(mTabs);
+  mScroll->setObjectName("serveOptionsScroll");
+  mScroll->setFrameShape(QFrame::NoFrame);
+  mScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  mScroll->setWidgetResizable(true);
+  mScroll->setWidget(general);
+  // the tab's own background shows through
+  mScroll->viewport()->setAutoFillBackground(false);
+  general->setAutoFillBackground(false);
+  mTabs->addTab(mScroll, tr("Serve options"));
   mTabs->addTab(buildExtraTab(), tr("Extra options"));
 
   QVBoxLayout *layout = new QVBoxLayout(this);
@@ -179,6 +190,7 @@ ServeDialog::ServeDialog(const QString &fs, const QStringList &types,
     applyRules();
     updateWarning();
     updateOk();
+    fitHeightLater();
   });
   connect(mAddr, &QLineEdit::textChanged, this, [this]() {
     updateWarning();
@@ -332,6 +344,46 @@ void ServeDialog::setWebuiSupport(ServeManager::WebuiSupport support) {
 void ServeDialog::setWebuiCheckFailed(const QString &text) {
   mWebuiCheckFailed = text;
   updateOk();
+}
+
+void ServeDialog::showEvent(QShowEvent *event) {
+  QDialog::showEvent(event);
+  fitHeightLater();
+}
+
+// Once the layouts have placed what was just shown or hidden.
+void ServeDialog::fitHeightLater() {
+  QTimer::singleShot(0, this, &ServeDialog::fitHeight);
+}
+
+// Grows the dialog until its fields need no scrolling, as far as the screen
+// allows. It never shrinks: the size may be the user's own.
+void ServeDialog::fitHeight() {
+  if (!isVisible()) {
+    return;
+  }
+  QWidget *fields = mScroll->widget();
+  // no narrower than the fields, as there is no horizontal scrolling
+  mScroll->setMinimumWidth(fields->minimumSizeHint().width() +
+                           mScroll->verticalScrollBar()->sizeHint().width());
+  layout()->activate();
+  const int missing =
+      fields->layout()->totalHeightForWidth(mScroll->viewport()->width()) -
+      mScroll->viewport()->height();
+  if (missing <= 0 || isMaximized() || isFullScreen()) {
+    return;
+  }
+  const QRect available = screen()->availableGeometry();
+  const int frame = frameGeometry().height() - height();
+  const int height = qMin(this->height() + missing, available.height() - frame);
+  if (height <= this->height()) {
+    return;
+  }
+  resize(width(), height);
+  const int below = pos().y() + frame + height - (available.bottom() + 1);
+  if (below > 0) {
+    move(pos().x(), qMax(available.top(), pos().y() - below));
+  }
 }
 
 void ServeDialog::accept() {
@@ -634,6 +686,7 @@ void ServeDialog::buildWebuiGroup() {
             mWebuiAdvancedToggle->setArrowType(open ? Qt::DownArrow
                                                     : Qt::RightArrow);
             mWebuiAdvanced->setVisible(open);
+            fitHeightLater();
           });
 
   QVBoxLayout *box = new QVBoxLayout(mWebuiGroup);
