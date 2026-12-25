@@ -603,14 +603,17 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent) {
   });
 }
 
-PreferencesDialog::~PreferencesDialog() {}
+PreferencesDialog::~PreferencesDialog() {
+  // the rclone of the "Test" button
+  StopChildProcesses(this);
+}
 
 QString PreferencesDialog::getRclone() const {
-  return QDir::fromNativeSeparators(ui.rclone->text());
+  return QDir::fromNativeSeparators(ui.rclone->text().trimmed());
 }
 
 QString PreferencesDialog::getRcloneConf() const {
-  return QDir::fromNativeSeparators(ui.rcloneConf->text());
+  return QDir::fromNativeSeparators(ui.rcloneConf->text().trimmed());
 }
 
 QString PreferencesDialog::getTerminalCommand() const {

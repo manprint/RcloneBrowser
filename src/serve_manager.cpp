@@ -15,6 +15,11 @@ QString failureText(const RcReply &reply) {
                               : QStringLiteral("no reply");
 }
 
+QString httpServeUrl(const ServeEntry &e, const QString &addr) {
+  return (e.tls ? QStringLiteral("https://") : QStringLiteral("http://")) +
+         addr + e.baseUrl + QLatin1Char('/');
+}
+
 } // namespace
 
 const QLatin1String kWebuiFlavor("webdav-webui");
@@ -90,6 +95,9 @@ QJsonObject serveStartParams(const ServeParams &p) {
   }
   if (!p.vfsCacheMode.isEmpty()) {
     o.insert(QStringLiteral("vfs_cache_mode"), p.vfsCacheMode);
+    if (!p.vfsCacheMaxSize.isEmpty()) {
+      o.insert(QStringLiteral("vfs_cache_max_size"), p.vfsCacheMaxSize);
+    }
   }
   if (p.type == QLatin1String("sftp")) {
     // without it rclone 1.75.2 reads ~/.ssh/authorized_keys of the backend's
@@ -104,6 +112,19 @@ QJsonObject serveStartParams(const ServeParams &p) {
     o.insert(it.key(), it.value());
   }
   return o;
+}
+
+void applyServeUrlParams(ServeEntry &e, const QJsonObject &params) {
+  e.tls = !params.value(QStringLiteral("cert")).toString().isEmpty();
+  // as rclone does: one slash before it, none after it
+  QString base = params.value(QStringLiteral("baseurl")).toString();
+  while (base.startsWith(QLatin1Char('/'))) {
+    base.remove(0, 1);
+  }
+  while (base.endsWith(QLatin1Char('/'))) {
+    base.chop(1);
+  }
+  e.baseUrl = base.isEmpty() ? QString() : QLatin1Char('/') + base;
 }
 
 QVector<ServeEntry> parseServeList(const QJsonObject &reply) {
@@ -131,6 +152,7 @@ QVector<ServeEntry> parseServeList(const QJsonObject &reply) {
       }
     }
     e.fs = params.value(QStringLiteral("fs")).toString();
+    applyServeUrlParams(e, params);
     out.append(e);
   }
   return out;
@@ -156,7 +178,7 @@ QString serveUrl(const ServeEntry &e) {
       QStringLiteral("http"), QStringLiteral("webdav"),
       QStringLiteral("restic"), QStringLiteral("s3"), QStringLiteral("dlna")};
   if (httpTypes.contains(e.type)) {
-    return QStringLiteral("http://") + e.addr + QLatin1Char('/');
+    return httpServeUrl(e, e.addr);
   }
   if (e.type == QLatin1String("ftp") || e.type == QLatin1String("sftp") ||
       e.type == QLatin1String("nfs")) {
@@ -197,8 +219,8 @@ QString serveBrowserUrl(const ServeEntry &e) {
   }
   if (host.isEmpty() || host == QLatin1String("0.0.0.0") ||
       host == QLatin1String("::")) {
-    return QStringLiteral("http://127.0.0.1:") + e.addr.mid(colon + 1) +
-           QLatin1Char('/');
+    return httpServeUrl(e, QStringLiteral("127.0.0.1:") +
+                               e.addr.mid(colon + 1));
   }
   return serveUrl(e);
 }
@@ -289,13 +311,17 @@ void ServeManager::sendServeStart(const PendingStart &pending) {
   const quint64 token = pending.token;
   const QString type = pending.params.type;
   const QString fs = pending.params.fs;
-  mCall(QStringLiteral("serve/start"), serveStartParams(pending.params),
-        [self, token, type, fs](const RcReply &reply) {
+  const QJsonObject params = serveStartParams(pending.params);
+  // only what the URL needs is kept for the reply, not the credentials
+  ServeEntry urlParts;
+  applyServeUrlParams(urlParts, params);
+  mCall(QStringLiteral("serve/start"), params,
+        [self, token, type, fs, urlParts](const RcReply &reply) {
           if (!self) {
             return;
           }
           if (reply.ok) {
-            ServeEntry e;
+            ServeEntry e = urlParts;
             e.id = reply.result.value(QStringLiteral("id")).toString();
             e.addr = reply.result.value(QStringLiteral("addr")).toString();
             e.type = type;

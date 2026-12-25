@@ -270,8 +270,22 @@ private slots:
     editMax->setText("8Mi");
     QVERIFY(ok->isEnabled());
 
+    // the size of the cache: checked, and sent only with a cache
+    auto *cacheMax = dlg.findChild<QLineEdit *>("vfsCacheMaxSize");
+    QVERIFY(cacheMax);
+    cacheMax->setText("20 gigs");
+    QVERIFY(!ok->isEnabled());
+    QCOMPARE(problem->text(), QString("Invalid size: VFS cache max size"));
+    cacheMax->setText("20G");
+    QVERIFY(ok->isEnabled());
+    QCOMPARE(dlg.params().vfsCacheMaxSize, QString("20G"));
+    cacheMax->setText("20 gigs");
+
     vfs->setCurrentText("off");
+    QVERIFY(ok->isEnabled());
+    QVERIFY(!cacheMax->isEnabled());
     QVERIFY(dlg.params().vfsCacheMode.isEmpty());
+    QVERIFY(dlg.params().vfsCacheMaxSize.isEmpty());
 
     type->setCurrentText("webdav");
     p = dlg.params();
@@ -349,10 +363,11 @@ private slots:
       a.findChild<QLineEdit *>("webuiTokenExpiry")->setText("1h");
       a.findChild<QLineEdit *>("webuiSecret")->setText("s3cr3t");
       a.findChild<QComboBox *>("vfsCacheMode")->setCurrentText("writes");
+      a.findChild<QLineEdit *>("vfsCacheMaxSize")->setText(" 20G ");
       a.accept();
     }
     const QStringList keys = childKeys();
-    QCOMPARE(keys.size(), 18);
+    QCOMPARE(keys.size(), 19);
     for (const QString &k : keys) {
       QVERIFY2(!k.contains("Secret"), qPrintable(k));
     }
@@ -377,6 +392,8 @@ private slots:
                QString("1h"));
       QCOMPARE(b.findChild<QComboBox *>("vfsCacheMode")->currentText(),
                QString("writes"));
+      QCOMPARE(b.findChild<QLineEdit *>("vfsCacheMaxSize")->text(),
+               QString("20G"));
       QVERIFY(b.findChild<QLineEdit *>("webuiSecret")->text().isEmpty());
     }
 
@@ -390,9 +407,82 @@ private slots:
     QVERIFY(childKeys().isEmpty());
   }
 
+  // T-SRV-REMEMBER: with "remember last options" the next dialog starts from
+  // the last accepted one, without the password; without it from the defaults.
+  void T_SRV_REMEMBER() {
+    GetSettings()->remove("Serve/last");
+    auto fill = [](ServeDialog &d) {
+      d.findChild<QComboBox *>("type")->setCurrentText("webdav");
+      d.findChild<QLineEdit *>("addr")->setText("0.0.0.0:8080");
+      d.findChild<QLineEdit *>("user")->setText("me");
+      d.findChild<QLineEdit *>("pass")->setText("pw-1234");
+      d.findChild<QCheckBox *>("readOnly")->setChecked(false);
+      d.accept();
+    };
+    GetSettings()->setValue("Settings/rememberLastOptions", false);
+    {
+      ServeDialog a("r:a", QStringList());
+      fill(a);
+    }
+    QVERIFY(!GetSettings()->contains("Serve/last/type"));
+
+    GetSettings()->setValue("Settings/rememberLastOptions", true);
+    {
+      ServeDialog a("r:a", QStringList());
+      fill(a);
+    }
+    {
+      auto s = GetSettings();
+      s->beginGroup("Serve/last");
+      const QStringList keys = s->childKeys();
+      QCOMPARE(keys.size(), 4);
+      for (const QString &k : keys) {
+        QVERIFY(s->value(k).toString() != QString("pw-1234"));
+      }
+    }
+    {
+      ServeDialog b("r:b", QStringList());
+      const ServeParams p = b.params();
+      QCOMPARE(p.type, QString("webdav"));
+      QCOMPARE(p.fs, QString("r:b"));
+      QCOMPARE(p.addr, QString("0.0.0.0:8080"));
+      QCOMPARE(p.user, QString("me"));
+      QVERIFY(p.pass.isEmpty());
+      QVERIFY(!p.readOnly);
+    }
+    GetSettings()->remove("Serve/last");
+    GetSettings()->remove("Settings/rememberLastOptions");
+  }
+
   // T-SRV-EXTRA-OPTIONS: the "Extra options" tab shows the default serve
   // options of the preferences and takes the serve's own, which follow them;
   // options that cannot be used block OK with the reason.
+  // The fields of webdav-webui are shown whole: the dialog grows for them, but
+  // never beyond the screen, where the fields scroll instead.
+  void T_SRV_FITS_SCREEN() {
+    ServeDialog dlg("r:a", {"http", "webdav", "webdav-webui"});
+    dlg.setWebuiSupport(ServeManager::WebuiSupport::Yes);
+    auto *scroll = dlg.findChild<QScrollArea *>("serveOptionsScroll");
+    auto *hint = dlg.findChild<QLabel *>("vfsHint");
+    auto *advanced = dlg.findChild<QToolButton *>("webuiAdvancedToggle");
+    QVERIFY(scroll && hint && advanced);
+    dlg.show();
+    const int screenHeight = dlg.screen()->availableGeometry().height();
+    dlg.findChild<QComboBox *>("type")->setCurrentText("webdav-webui");
+    QTRY_VERIFY(hint->isVisible() &&
+                hint->height() >= hint->heightForWidth(hint->width()));
+    QVERIFY(dlg.height() <= screenHeight);
+
+    advanced->setChecked(true);
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() == 0 ||
+                dlg.frameGeometry().height() >= screenHeight);
+    QVERIFY(dlg.frameGeometry().height() <= screenHeight);
+    QVERIFY(dlg.minimumSizeHint().height() < 500);
+    // the buttons are inside the dialog
+    auto *buttons = dlg.findChild<QDialogButtonBox *>();
+    QVERIFY(dlg.rect().contains(buttons->geometry()));
+  }
+
   void T_SRV_EXTRA_OPTIONS() {
     auto settings = GetSettings();
     settings->remove("Settings/serve");

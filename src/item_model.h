@@ -78,6 +78,10 @@ public:
 
   QModelIndex addRoot(const QString &name, const QString &path);
 
+  // The Google Drive mode ("main", "shared" or "trash") the folders are listed
+  // with. It belongs to this remote view: each tab has its own.
+  void setRemoteMode(const QString &mode) { mRemoteMode = mode; }
+
   // test hook: true when the last load() listed through the rc daemon
   bool lastLoadUsedRc() const { return mLastLoadUsedRc; }
 
@@ -114,6 +118,7 @@ private:
   Item *mRoot;
 
   QString mRemote;
+  QString mRemoteMode = QStringLiteral("main");
 
   QHash<QString, QIcon> mLoadedIcons;
 

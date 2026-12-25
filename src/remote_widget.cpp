@@ -90,6 +90,11 @@ private:
   bool mScrolls = false;
 };
 
+// The item of an index: the same whatever the row the sorting gave it.
+const Item *itemOf(const QModelIndex &index) {
+  return static_cast<const Item *>(index.internalPointer());
+}
+
 } // namespace
 
 RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
@@ -513,17 +518,15 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
         // preemptive loading
         QMutexLocker locker(&preemptiveLoadingProcessorMutex);
 
-        if (!mPreemptiveLoadingListDoneNodes.contains(index)) {
-          mPreemptiveLoadingListDoneNodes.append(index);
-        }
+        mPreemptiveLoadingListDoneNodes.insert(itemOf(index));
 
-        if (!mPreemptiveLoadingListDone.contains(index)) {
+        if (!mPreemptiveLoadingListDone.contains(itemOf(index))) {
 
           if (model->isLoading(model->index(0, 0, index))) {
             mPreemptiveLoadingListPending.append(index);
-            mPreemptiveLoadingListDone.append(index);
+            mPreemptiveLoadingListDone.insert(itemOf(index));
           } else {
-            mPreemptiveLoadingListDone.append(index);
+            mPreemptiveLoadingListDone.insert(itemOf(index));
             // preload children
             for (int i = 0; i < model->rowCount(index); ++i) {
               if (model->isFolder(model->index(i, 0, index))) {
@@ -2058,7 +2061,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
         ui.path->setAlignment(Qt::AlignLeft);
         setPathText(QString());
 
-        mPreemptiveLoadingListDone.append(mRootIndex);
+        mPreemptiveLoadingListDone.insert(itemOf(mRootIndex));
         QTimer::singleShot(200, Qt::CoarseTimer, this,
                            SLOT(initialModelLoading()));
       }
@@ -2068,7 +2071,8 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
   QObject::connect(
       model, &ItemModel::drop, this,
       [=](const QDir &path, const QModelIndex &parent) {
-        setRemoteMode(ui.cb_GoogleDriveMode->currentIndex(), remoteType);
+        const QString dropMode =
+            setRemoteMode(ui.cb_GoogleDriveMode->currentIndex(), remoteType);
 
         activateWindow();
         QDir destPath = model->path(parent);
@@ -2078,7 +2082,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
 
         QStringList empty;
         TransferDialog t(false, true, remote, dest, true, remoteType,
-                         remoteMode, false, empty, this);
+                         dropMode, false, empty, this);
         t.setSource(path.path());
 
         if (t.exec() == QDialog::Accepted) {
@@ -2180,7 +2184,7 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
         index, QItemSelectionModel::SelectCurrent | QItemSelectionModel::Rows);
     mRootIndex = index;
 
-    mPreemptiveLoadingListDone.append(index);
+    mPreemptiveLoadingListDone.insert(itemOf(index));
 
     if (remoteTypeNeedsPathEntry(remoteType)) {
       // the top level cannot be listed: no expand and no preloading, the user
@@ -2255,7 +2259,10 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
   });
 }
 
-RemoteWidget::~RemoteWidget() {}
+RemoteWidget::~RemoteWidget() {
+  // the question about the backend's features (queryBackendFeatures)
+  StopChildProcesses(this);
+}
 
 // The selection writes the path of the selected folder here. While the user
 // types in the field it keeps their text; Esc and Go bring mPathText back.
@@ -2361,31 +2368,24 @@ QString setRemoteMode(int index, const QString &remoteType) {
   QString mode = "main";
 
   if (remoteType == "drive") {
-
-    auto settings = GetSettings();
     switch (index) {
-
-    case 0:
-      settings->setValue("Settings/remoteMode", "main");
-      mode = "main";
-      break;
     case 1:
-      settings->setValue("Settings/remoteMode", "shared");
       mode = "shared";
       break;
     case 2:
-      settings->setValue("Settings/remoteMode", "trash");
       mode = "trash";
       break;
     }
   }
 
+  // also "main" for the other types: the mode a Drive tab left here would
+  // otherwise reach a crypt or alias remote that wraps a Drive
+  GetSettings()->setValue("Settings/remoteMode", mode);
   return mode;
 }
 
 void RemoteWidget::initialModelLoading() {
   QMutexLocker locker(&preemptiveLoadingProcessorMutex);
-  setRemoteMode(ui.cb_GoogleDriveMode->currentIndex(), mRemoteType);
 
   // model and mRootIndex in private
   QModelIndex index = mRootIndex;
@@ -2456,8 +2456,6 @@ void RemoteWidget::preemptiveLoadingProcessor() {
 
   dropForgottenIndexes();
 
-  setRemoteMode(ui.cb_GoogleDriveMode->currentIndex(), mRemoteType);
-
   QModelIndex tmpIndex;
   QModelIndexList tmpList;
   int tmpCount;
@@ -2497,12 +2495,20 @@ void RemoteWidget::preemptiveLoadingProcessor() {
 
       // remove duplicates if new indexes were added
       if (mPreemptiveLoadingListDups) {
+        // the last of the same folder stays: it is processed first
+        QSet<const Item *> seen;
+        tmpList.reserve(tmpCount);
         for (int i = tmpCount - 1; i >= 0; --i) {
           tmpIndex = mPreemptiveLoadingList.at(i);
-          if (!tmpList.contains(tmpIndex)) {
-            tmpList.prepend(tmpIndex);
+          const Item *item = itemOf(tmpIndex);
+          if (!seen.contains(item) &&
+              !mPreemptiveLoadingListDone.contains(item) &&
+              !mPreemptiveLoadingListDoneNodes.contains(item)) {
+            seen.insert(item);
+            tmpList.append(tmpIndex);
           }
         }
+        std::reverse(tmpList.begin(), tmpList.end());
         mPreemptiveLoadingList = tmpList;
         mPreemptiveLoadingListDups = false;
       }
@@ -2511,36 +2517,23 @@ void RemoteWidget::preemptiveLoadingProcessor() {
       int rcloneLsProcessesFreeCount =
           mMaxRcloneLsProcessCount - global.rcloneLsProcessCount;
 
-      for (int i = 0; i < rcloneLsProcessesFreeCount; ++i) {
-        if (rcloneLsProcessesFreeCount <= 0) {
-          break;
+      while (rcloneLsProcessesFreeCount > 0 &&
+             !mPreemptiveLoadingList.isEmpty()) {
+        // process from the bottom so last clicked folder is processed first
+        const QModelIndex index = mPreemptiveLoadingList.takeLast();
+
+        // a folder removed since it was queued
+        if (!index.isValid()) {
+          continue;
         }
 
-        tmpCount = mPreemptiveLoadingList.count();
-        for (int j = 0; j < tmpCount; ++j) {
-          if (rcloneLsProcessesFreeCount <= 0) {
-            break;
-          }
-
-          // process from the bottom so last clicked folder is processed first
-          QModelIndex index =
-              mPreemptiveLoadingList.takeAt(mPreemptiveLoadingList.count() - 1);
-
-          // a folder removed since it was queued
-          if (!index.isValid()) {
-            continue;
-          }
-
-          if (!mPreemptiveLoadingListDone.contains(index)) {
-
-            if (!mPreemptiveLoadingListDoneNodes.contains(index)) {
-              // force model update
-              // model->refresh(index);
-              model->index(1, 0, index).isValid();
-              rcloneLsProcessesFreeCount--;
-              mPreemptiveLoadingListDoneNodes.append(index);
-            }
-          }
+        const Item *item = itemOf(index);
+        if (!mPreemptiveLoadingListDone.contains(item) &&
+            !mPreemptiveLoadingListDoneNodes.contains(item)) {
+          // force model update
+          model->index(1, 0, index).isValid();
+          rcloneLsProcessesFreeCount--;
+          mPreemptiveLoadingListDoneNodes.insert(item);
         }
       }
       runAgain = true;
@@ -2581,7 +2574,8 @@ void RemoteWidget::switchRemoteType() {
     }
 
     ui.cb_GoogleDriveMode->setDisabled(false);
-    setRemoteMode(ui.cb_GoogleDriveMode->currentIndex(), mRemoteType);
+    model->setRemoteMode(
+        setRemoteMode(ui.cb_GoogleDriveMode->currentIndex(), mRemoteType));
 
     // the typed roots keep the content of the old view: remove them, from the
     // last row down (the rows of the other roots do not move)
@@ -2608,7 +2602,7 @@ void RemoteWidget::switchRemoteType() {
     ui.tree->showColumn(2);
     ui.path->setAlignment(Qt::AlignLeft);
     setPathText(QString());
-    mPreemptiveLoadingListDone.append(mRootIndex);
+    mPreemptiveLoadingListDone.insert(itemOf(mRootIndex));
     QTimer::singleShot(200, Qt::CoarseTimer, this, SLOT(initialModelLoading()));
     ui.path->setReadOnly(false);
 
@@ -2787,34 +2781,39 @@ void RemoteWidget::forgetRemovedRows(const QModelIndex &parent, int first,
       }
     }
   }
+  // only folders are queued: the loading row, which goes away with every
+  // listing, has nothing to look for
+  removed.removeIf([](const Item *item) { return !item->isFolder; });
   if (removed.isEmpty()) {
     return;
   }
 
   // every queued index is alive here: the earlier removals blanked theirs
-  const auto blank = [&removed](QModelIndexList &list) {
+  const auto isRemoved = [&removed](const Item *item) {
+    for (; item; item = item->parent) {
+      if (removed.contains(item)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const auto blank = [&isRemoved](QModelIndexList &list) {
     for (QModelIndex &index : list) {
-      for (auto item = static_cast<const Item *>(index.internalPointer());
-           item; item = item->parent) {
-        if (removed.contains(item)) {
-          index = QModelIndex();
-          break;
-        }
+      if (isRemoved(itemOf(index))) {
+        index = QModelIndex();
       }
     }
   };
   // in place, not removed: this can run while the processor walks a queue
   blank(mPreemptiveLoadingList);
   blank(mPreemptiveLoadingListPending);
-  blank(mPreemptiveLoadingListDone);
-  blank(mPreemptiveLoadingListDoneNodes);
+  mPreemptiveLoadingListDone.removeIf(isRemoved);
+  mPreemptiveLoadingListDoneNodes.removeIf(isRemoved);
 }
 
 void RemoteWidget::dropForgottenIndexes() {
   mPreemptiveLoadingList.removeAll(QModelIndex());
   mPreemptiveLoadingListPending.removeAll(QModelIndex());
-  mPreemptiveLoadingListDone.removeAll(QModelIndex());
-  mPreemptiveLoadingListDoneNodes.removeAll(QModelIndex());
 }
 
 void RemoteWidget::setBackendFeatures(
@@ -2873,11 +2872,13 @@ void RemoteWidget::updateServeAction() {
     folderSelected = !model->isLoading(index) && !model->isSpecial(index) &&
                      model->isFolder(index) && !driveView;
   }
-  const bool daemonRunning =
-      global.daemon && global.daemon->state() == RcloneDaemon::State::Running;
+  // a daemon that is starting or failed is waited for or started again by the
+  // serve dialog; a stopped one is there without a usable rclone
+  const bool daemonUsable =
+      global.daemon && global.daemon->state() != RcloneDaemon::State::Stopped;
 
-  ui.actionServe->setEnabled(folderSelected && daemonRunning);
-  if (folderSelected && !daemonRunning) {
+  ui.actionServe->setEnabled(folderSelected && daemonUsable);
+  if (folderSelected && !daemonUsable) {
     ui.actionServe->setToolTip(tr("Requires the rclone backend"));
     ui.actionServe->setStatusTip(tr("Requires the rclone backend"));
   } else {

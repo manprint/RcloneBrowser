@@ -8,12 +8,48 @@
 #include "rclone_format.h"
 #include "utils.h"
 
+namespace {
+
+constexpr int kMaxOutputLines = 10000;
+// how often the system is asked whether the folder is mounted by now
+constexpr int kReadyIntervalMs = 250;
+// how often the mount is asked for the uploads its cache still has to do
+constexpr int kUploadsIntervalMs = 10000;
+// how long a mount may stay silent about its rc address before the address of
+// its --rc-addr is used
+constexpr int kRcAddressWaitMs = 3000;
+// how long rclone may run on after the folder was unmounted
+constexpr int kEndAfterUnmountMs = 30000;
+// where the mount cannot be seen, one which ends sooner never worked
+constexpr int kWorkedMs = 30000;
+
+// The path the system lists for a file system mounted at `folder`.
+QString mountPathOf(const QString &folder) {
+  const QString clean = QDir::cleanPath(QDir().absoluteFilePath(folder));
+  // something is mounted there already: following links could block on it
+  if (mountsAt(clean) > 0) {
+    return clean;
+  }
+  const QString real = QFileInfo(clean).canonicalFilePath();
+  return real.isEmpty() ? clean : real;
+}
+
+} // namespace
+
 MountWidget::MountWidget(QProcess *process, const QString &remote,
                          const QString &folder, const QStringList &args,
                          const QString &script, const QString &uniqueID,
                          const QString &info, QWidget *parent)
-    : QWidget(parent), mProcess(process), mRc(new RcClient(this)) {
+    : QWidget(parent), mReadyTimer(new QTimer(this)),
+      mUploadsTimer(new QTimer(this)), mScript(script), mFolder(folder),
+      mFixedRcUrl(fixedRcUrl(args)), mProcess(process),
+      mRc(new RcClient(this)) {
   ui.setupUi(this);
+
+  // rclone at -vv and a script can print for weeks: the widget keeps the last
+  // lines, the job log keeps them all
+  ui.output->setMaximumBlockCount(kMaxOutputLines);
+  ui.sOutput->setMaximumBlockCount(kMaxOutputLines);
 
   updateStartFinishInfo();
 
@@ -115,9 +151,40 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
 
   ui.showDetails->setStyleSheet(
       "QToolButton { border: 0; color: green; font-weight: bold;}");
-  ui.showDetails->setText("  Mounted");
   ui.showDetails->setToolTip("Show details");
   ui.showDetails->setStatusTip("Show details");
+
+  ui.remount->setIcon(
+      QIcon(":media/images/qbutton_icons/refresh" + img_add + ".png"));
+  ui.remount->setIconSize(QSize(24, 24));
+  ui.remount->setVisible(false);
+  QObject::connect(ui.remount, &QToolButton::clicked, this,
+                   [this]() { emit remountRequested(); });
+
+  // rclone starts long before the folder is there: it connects to the remote
+  // first, and this can fail
+  mMountPath = mountPathOf(folder);
+  mMountsBefore = mountsAt(mMountPath);
+  QObject::connect(mReadyTimer, &QTimer::timeout, this,
+                   &MountWidget::checkMounted);
+  if (mMountsBefore < 0) {
+    showMounted();
+  } else {
+    ui.showDetails->setText("  Mounting");
+    mReadyTimer->start(kReadyIntervalMs);
+  }
+
+  QObject::connect(mUploadsTimer, &QTimer::timeout, this,
+                   [this]() { askUploads(kUploadsIntervalMs / 2, nullptr); });
+
+  QObject::connect(mProcess, &QProcess::started, this, [this]() {
+    QTimer::singleShot(kRcAddressWaitMs, this, [this]() {
+      if (isRunning && mRcEnabled && mRcUrl.isEmpty() &&
+          mFixedRcUrl.isValid()) {
+        setRcUrl(mFixedRcUrl);
+      }
+    });
+  });
 
   QObject::connect(
       ui.showDetails, &QToolButton::toggled, this, [=](bool checked) {
@@ -243,77 +310,54 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
         }
       });
 
-  QObject::connect(ui.cancel, &QToolButton::clicked, this, [=]() {
-    if (isRunning) {
-      int button = QMessageBox::question(
-          this, "Unmount",
-          QString("Do you want to unmount?\n\n %2 \n\n mounted to \n\n %1")
-              .arg(folder)
-              .arg(remote),
-          QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-      if (button == QMessageBox::Yes) {
-        cancel();
-      }
-    } else {
+  QObject::connect(ui.cancel, &QToolButton::clicked, this, [this]() {
+    if (!isRunning) {
       emit closed();
+      return;
     }
+    if (mAsking) {
+      return;
+    }
+    mAsking = true;
+    // the question names the uploads of this moment
+    askUploads(2000, [this]() {
+      askUnmount();
+      mAsking = false;
+    });
   });
 
-  QObject::connect(mProcess, &QProcess::readyRead, this, [=]() {
-    QString line;
-    QRegularExpression rx(QRegularExpression::anchoredPattern(
-        "^.+Serving\\sremote\\scontrol\\son\\s\\S+$"));
-    QRegularExpression rxUrl("Serving\\sremote\\scontrol\\son\\s(\\S+)$");
+  QObject::connect(mProcess, &QProcess::readyRead, this, [this]() {
+    static const QRegularExpression rxUrl(
+        "^.+Serving\\sremote\\scontrol\\son\\s(\\S+)$");
 
     while (mProcess->canReadLine()) {
-      line = mProcess->readLine().trimmed();
+      const QString line = QString::fromUtf8(mProcess->readLine()).trimmed();
       appendOutput(line, false);
-      // we capture RC port here from rclone output
-      if (rx.match(line).hasMatch()) {
-        // the URL as printed by rclone (it binds the --rc-addr host as given)
-        QUrl url(rxUrl.match(line).captured(1));
-        line.replace("/", "");
-        mRcPort = line.right(line.length() - line.lastIndexOf(":") - 1);
-
-        if (!url.isValid() || url.scheme() != "http" || url.host().isEmpty()) {
-          url = QUrl("http://127.0.0.1:" + mRcPort + "/");
-        }
-        mRcUrl = url;
-        mRc->setEndpoint(mRcUrl, mRcCredentials);
-        ui.refreshCache->setEnabled(mRcEnabled);
+      // we capture RC port here from rclone output; it is printed once, and a
+      // verbose mount prints a lot
+      if (mRcPort != "0") {
+        continue;
       }
-
-      // we only start custome script when rclone reports RC port
-      // a mount without a script starts nothing (an empty program only
-      // fails to start)
-      if (!script.isEmpty() && mRcPort != "0" && mScriptStarted == false) {
-
-        mScriptStarted = true;
-        QStringList sargs;
-
-        sargs << GetRclone();
-        sargs << mRcPort;
-
-        // positional credentials are the one I-5 exception (D7), kept for
-        // existing scripts; the environment carries them as well
-        sargs << mRcCredentials.user;
-        sargs << mRcCredentials.pass;
-        sargs << folder;
-
-        QProcessEnvironment env = RcloneEnvironment(RcloneEnvMode::Parsed);
-        applyRcCredentials(env, mRcCredentials);
-        env.insert("RB_RC_PORT", mRcPort);
-        mScriptProcess->setProcessEnvironment(env);
-
-        mScriptProcess->start(QDir::toNativeSeparators(script), sargs,
-                              QIODevice::ReadOnly);
+      const QRegularExpressionMatch m = rxUrl.match(line);
+      if (!m.hasMatch()) {
+        continue;
       }
+      // the URL as printed by rclone (it binds the --rc-addr host as given)
+      QUrl url(m.captured(1));
+      if (!url.isValid() || url.scheme() != "http" || url.host().isEmpty()) {
+        QString port = m.captured(1);
+        port.remove('/');
+        port = port.mid(port.lastIndexOf(':') + 1);
+        url = QUrl("http://127.0.0.1:" + port + "/");
+      }
+      setRcUrl(url);
     }
   });
 
   // the end of the mount, from finished() or from an rclone that could not
   // start, which emits no finished() (the mount stayed "Mounted")
-  auto onMountEnd = [=](int status, QProcess::ExitStatus) {
+  auto onMountEnd = [=](int status, QProcess::ExitStatus exitStatus) {
+        const bool lostMount = isLost(status, exitStatus);
         // a last line without a newline is never a whole line for readLine
         const QString rest = QString::fromUtf8(mProcess->readAll()).trimmed();
         if (!rest.isEmpty()) {
@@ -321,7 +365,16 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
         }
         mProcess->deleteLater();
         isRunning = false;
+        // an rclone stopped by the user (it was not mounted yet, or it stayed
+        // after the unmount) ends with an error code of its own
+        const bool ok =
+            (status == 0 && exitStatus == QProcess::NormalExit) || mStopped;
+        mUnmounting = false;
+        mReadyTimer->stop();
+        mUploadsTimer->stop();
+        mPendingUploads = 0;
         ui.refreshCache->setEnabled(false);
+        ui.remount->setVisible(true);
         mRc->clearEndpoint();
 
         // we terminate script as well
@@ -329,7 +382,9 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
           mScriptProcess->kill();
         }
 
-        QString info = "Mounted " + ui.info->text();
+        // an rclone that failed before the folder was there mounted nothing
+        QString info =
+            (mMounted ? "Mounted " : "Mount ") + ui.info->text();
         mStatus = "0_zmount_mounted";
         ui.showDetails->setToolTip("Show details");
         ui.showDetails->setStatusTip("Show details");
@@ -342,7 +397,7 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
         ui.info->setText(infoTrimmed);
         ui.info->setCursorPosition(0);
 
-        if (status == 0) {
+        if (ok) {
           if (iconsColour == "white") {
             ui.showDetails->setStyleSheet(
                 "QToolButton { border: 0; font-weight: bold;}");
@@ -371,7 +426,7 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
         if (mLogFile && mLogFile->isOpen()) {
           mLogFile->write(
               (jobLogTrailer(QStringLiteral("%1 (exit code %2)")
-                                 .arg(status == 0 ? QStringLiteral("Finished")
+                                 .arg(ok ? QStringLiteral("Finished")
                                                   : QStringLiteral("Error"))
                                  .arg(status),
                              mFinishDateTime) +
@@ -380,6 +435,9 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
           mLogFile->close();
         }
         emit finished();
+        if (lostMount) {
+          reportLost();
+        }
       };
   QObject::connect(
       mProcess,
@@ -398,43 +456,243 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
       Qt::QueuedConnection);
 }
 
-MountWidget::~MountWidget() {}
+MountWidget::~MountWidget() {
+  // the post-mount script and an unmount
+  StopChildProcesses(this);
+}
+
+void MountWidget::setRcUrl(const QUrl &url) {
+  mRcUrl = url;
+  mRcPort = QString::number(url.port(80));
+  mRc->setEndpoint(mRcUrl, mRcCredentials);
+  ui.refreshCache->setEnabled(mRcEnabled);
+  if (mRcEnabled) {
+    mUploadsTimer->start(kUploadsIntervalMs);
+  }
+  if (mScript.isEmpty()) {
+    return;
+  }
+  if (mMounted) {
+    startScript();
+    return;
+  }
+  // rclone serves the remote control before it connects to the remote: a script
+  // started now would find the empty folder. The wait has a limit, the mount
+  // may be one the system lists under another path.
+  QTimer::singleShot(mScriptWaitMs, this, [this]() { startScript(); });
+}
+
+void MountWidget::checkMounted() {
+  if (!isRunning) {
+    mReadyTimer->stop();
+    return;
+  }
+  if (mountsAt(mMountPath) > mMountsBefore) {
+    mReadyTimer->stop();
+    showMounted();
+  }
+}
+
+void MountWidget::showMounted() {
+  mMounted = true;
+  if (!mUnmounting) {
+    ui.showDetails->setText("  Mounted");
+  }
+  if (!mRcUrl.isEmpty()) {
+    startScript();
+  }
+}
+
+void MountWidget::startScript() {
+  // a mount without a script starts nothing (an empty program only fails to
+  // start)
+  if (mScript.isEmpty() || mScriptStarted || !isRunning || mUnmounting) {
+    return;
+  }
+  mScriptStarted = true;
+  QStringList sargs;
+
+  sargs << GetRclone();
+  sargs << mRcPort;
+
+  // positional credentials are the one I-5 exception (D7), kept for
+  // existing scripts; the environment carries them as well
+  sargs << mRcCredentials.user;
+  sargs << mRcCredentials.pass;
+  sargs << mFolder;
+
+  QProcessEnvironment env = RcloneEnvironment(RcloneEnvMode::Parsed);
+  applyRcCredentials(env, mRcCredentials);
+  env.insert("RB_RC_PORT", mRcPort);
+  mScriptProcess->setProcessEnvironment(env);
+
+  mScriptProcess->start(QDir::toNativeSeparators(mScript), sargs,
+                        QIODevice::ReadOnly);
+}
+
+// Asks the mount for the uploads its cache still has to do, then runs `done`,
+// also when the mount cannot be asked.
+void MountWidget::askUploads(int timeoutMs, const std::function<void()> &done) {
+  if (!mRcEnabled || !mRc->hasEndpoint()) {
+    if (done) {
+      done();
+    }
+    return;
+  }
+  mRc->call(
+      "vfs/stats", QJsonObject(), this,
+      [this, done](const RcReply &reply) {
+        // no answer: the last known number stays
+        if (reply.ok && isRunning) {
+          const VfsUploads uploads = parseVfsUploads(reply.result);
+          mPendingUploads = uploads.pending();
+          if (!uploads.hasCache) {
+            mUploadsTimer->stop();
+          }
+          if (mMounted && !mUnmounting && mUnmountingError == "0") {
+            ui.showDetails->setText(
+                mPendingUploads == 0
+                    ? QStringLiteral("  Mounted")
+                    : "  " + tr("Mounted, %n file(s) to upload", nullptr,
+                                mPendingUploads));
+          }
+        }
+        if (done) {
+          done();
+        }
+      },
+      timeoutMs);
+}
+
+void MountWidget::askUnmount() {
+  // it may have ended while it was asked for its uploads
+  if (!isRunning) {
+    return;
+  }
+  QString text = QString("Do you want to unmount?\n\n %2 \n\n mounted to \n\n %1")
+                     .arg(mFolder)
+                     .arg(ui.remote->text());
+  if (mPendingUploads > 0) {
+    text += "\n\n" +
+            tr("%n file(s) of its cache are not uploaded yet. They stay in the "
+               "cache of this computer, and rclone uploads them when the same "
+               "remote is mounted again with the same cache options.",
+               nullptr, mPendingUploads);
+  }
+  QMessageBox box(mPendingUploads > 0 ? QMessageBox::Warning
+                                      : QMessageBox::Question,
+                  "Unmount", text, QMessageBox::Yes | QMessageBox::No, this);
+  box.setDefaultButton(QMessageBox::No);
+  QPushButton *force = nullptr;
+#if !defined(Q_OS_WIN32)
+  if (mUnmountingError != "0") {
+    // the plain unmount failed before
+    box.setInformativeText(
+        tr("The last unmount failed because the mount is in use. A forced "
+           "unmount detaches it anyway: programs which still have files open "
+           "there can lose what they did not write yet."));
+    force = box.addButton(tr("Force unmount"), QMessageBox::DestructiveRole);
+  }
+#endif
+  const int button = box.exec();
+  if (force && box.clickedButton() == force) {
+    forceUnmount();
+  } else if (button == QMessageBox::Yes) {
+    cancel();
+  }
+}
 
 void MountWidget::cancel() {
   if (!isRunning) {
     return;
   }
 
-  mUnmountingError = "0";
-
 #if defined(Q_OS_WIN32)
+  beginUnmount();
+  if (!mRc->hasEndpoint()) {
+    // no rc address known (its output goes to a log file): the mount ends with
+    // the process, and the uploads left in the cache wait for the next one
+    mProcess->kill();
+    return;
+  }
   // requires rclone version at least 1.50
   mRc->call("core/quit", QJsonObject(), this, [this](const RcReply &reply) {
-    if (!reply.ok) {
-      ui.output->appendPlainText("core/quit error: " + reply.error);
-      // the process may already have exited: do not revert the final state
-      if (isRunning) {
-        showUnmountFailed(reply.httpStatus != 0
-                              ? QString::number(reply.httpStatus)
-                              : QString("1"));
-      }
+    if (reply.ok) {
+      endAfterUnmount();
+      return;
+    }
+    // the process may already have exited: do not revert the final state
+    if (isRunning) {
+      showUnmountFailed(reply.httpStatus != 0
+                            ? QString::number(reply.httpStatus)
+                            : QString("1"),
+                        "core/quit: " + reply.error);
     }
   });
 #else
+  if (!mMounted) {
+    // nothing is mounted yet: there is only rclone to stop
+    beginUnmount();
+    mStopped = true;
+    mProcess->terminate();
+    endAfterUnmount();
+    return;
+  }
+#if defined(Q_OS_MACOS) || defined(Q_OS_FREEBSD)
+  runUnmount({"umount", mFolder});
+#else
+  runUnmount(fuseUnmountCommand(mFolder));
+#endif
+#endif
+}
+
+void MountWidget::forceUnmount() {
+  if (!isRunning) {
+    return;
+  }
+#if defined(Q_OS_WIN32)
+  cancel();
+#else
+  runUnmount(fuseForceUnmountCommand(mFolder));
+#endif
+}
+
+void MountWidget::beginUnmount() {
+  mUnmountingError = "0";
+  mUnmounting = true;
+  ui.showDetails->setStyleSheet(
+      "QToolButton { border: 0; color: green; font-weight: bold;}");
+  ui.showDetails->setText("  Unmounting");
+  ui.cancel->setEnabled(false);
+}
+
+#if !defined(Q_OS_WIN32)
+void MountWidget::runUnmount(const QStringList &command) {
+  beginUnmount();
+
   // owned by the widget: a widget closed while unmounting does not leak it
   QProcess *pUnmount = new QProcess(this);
+  pUnmount->setProcessChannelMode(QProcess::MergedChannels);
 
   QObject::connect(
       pUnmount,
       static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(
           &QProcess::finished),
-      this, [=](int status, QProcess::ExitStatus) {
+      this, [=](int status, QProcess::ExitStatus exitStatus) {
         pUnmount->deleteLater();
+        if (exitStatus != QProcess::NormalExit) {
+          status = -1;
+        }
         if (status != 0) {
-          // unmounting failed
-          showUnmountFailed(QString::number(status));
+          // the mount may have ended by itself in the meantime
+          if (isRunning) {
+            showUnmountFailed(
+                QString::number(status),
+                QString::fromLocal8Bit(pUnmount->readAll()).trimmed());
+          }
         } else {
           mUnmountingError = "0";
+          endAfterUnmount();
         }
       });
   // a missing program emits no finished(): without this the mount stays
@@ -444,40 +702,101 @@ void MountWidget::cancel() {
                      if (error != QProcess::FailedToStart) {
                        return;
                      }
-                     ui.output->appendPlainText("Unmount error: " +
-                                                pUnmount->errorString());
                      pUnmount->deleteLater();
-                     showUnmountFailed("-1");
+                     showUnmountFailed("-1", pUnmount->errorString());
                    });
 
-#if defined(Q_OS_MACOS) || defined(Q_OS_FREEBSD)
-  pUnmount->start("umount", QStringList() << ui.folder->text());
-#else
-  const QStringList unmount = fuseUnmountCommand(ui.folder->text());
-  pUnmount->start(unmount.first(), unmount.mid(1));
-#endif
+  pUnmount->start(command.first(), command.mid(1));
+}
 #endif
 
-  //  mProcess->waitForFinished();
-
-  ui.showDetails->setStyleSheet(
-      "QToolButton { border: 0; color: green; font-weight: bold;}");
-  ui.showDetails->setText("  Unmounting");
-  ui.cancel->setEnabled(false);
-  //  ui.cancel->setStatusTip("Close");
+void MountWidget::endAfterUnmount() {
+  QTimer::singleShot(kEndAfterUnmountMs, this, [this]() {
+    if (!isRunning || !mUnmounting) {
+      return;
+    }
+    appendOutput(tr("rclone still runs after the unmount: it is stopped."),
+                 false);
+    mStopped = true;
+    mProcess->terminate();
+    QTimer::singleShot(5000, this, [this]() {
+      if (isRunning && mUnmounting) {
+        mProcess->kill();
+      }
+    });
+  });
 }
 
-void MountWidget::showUnmountFailed(const QString &code) {
+bool MountWidget::isLost(int status, QProcess::ExitStatus exitStatus) const {
+  if (mUnmounting || mStopped) {
+    return false;
+  }
+  if (exitStatus == QProcess::NormalExit &&
+      (status == 0 || status == 128 + 2 || status == 128 + 15)) {
+    // unmounted by another program, or stopped with a signal (SIGINT, SIGTERM)
+    return false;
+  }
+  if (mReplacesLost) {
+    return true;
+  }
+  return mMounted &&
+         (mMountsBefore >= 0 ||
+          mStartDateTime.msecsTo(QDateTime::currentDateTime()) >= kWorkedMs);
+}
+
+void MountWidget::reportLost() {
+#if !defined(Q_OS_WIN32)
+  // a killed rclone leaves its mount in the list of the system: every access
+  // fails ("Transport endpoint is not connected"), a new mount there too
+  if (mMountsBefore >= 0 && mountsAt(mMountPath) > mMountsBefore) {
+    const QStringList command = fuseForceUnmountCommand(mFolder);
+    auto *process = new QProcess(this);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    QObject::connect(process, &QProcess::finished, this,
+                     [this, process](int status, QProcess::ExitStatus) {
+                       process->deleteLater();
+                       if (status != 0) {
+                         appendOutput("Unmount error: " +
+                                          QString::fromLocal8Bit(
+                                              process->readAll())
+                                              .trimmed(),
+                                      false);
+                       }
+                       emit lost();
+                     });
+    QObject::connect(process, &QProcess::errorOccurred, this,
+                     [this, process](QProcess::ProcessError error) {
+                       if (error == QProcess::FailedToStart) {
+                         process->deleteLater();
+                         emit lost();
+                       }
+                     });
+    process->start(command.first(), command.mid(1));
+    return;
+  }
+#endif
+  emit lost();
+}
+
+void MountWidget::showUnmountFailed(const QString &code,
+                                    const QString &reason) {
   mUnmountingError = code;
+  mUnmounting = false;
+  if (!reason.isEmpty()) {
+    appendOutput("Unmount error: " + reason, false);
+  }
   ui.cancel->setEnabled(true);
   ui.showDetails->setStyleSheet(
       "QToolButton { border: 0; color: red; font-weight: bold;}");
   ui.showDetails->setText("  Mounted");
   mStatus = "0_zmount_mounted";
-  ui.showDetails->setToolTip("Unmounting failed - check if mount"
-                             " is not used by other programs");
-  ui.showDetails->setStatusTip("Unmounting failed - check if mount"
-                               " is not used by other programs");
+  QString tip = "Unmounting failed - check if mount"
+                " is not used by other programs";
+  ui.showDetails->setStatusTip(tip);
+  if (!reason.isEmpty()) {
+    tip += "\n\n" + reason;
+  }
+  ui.showDetails->setToolTip(tip);
 }
 
 void MountWidget::setRcCredentials(const RcCredentials &creds,

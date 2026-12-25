@@ -1,6 +1,14 @@
 #include "rc_client.h"
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+#include <QHttp1Configuration>
+#endif
+
 namespace {
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+const int kConnections = 40;
+#endif
 
 QByteArray randomBytes(int count) {
   QByteArray bytes(count, '\0');
@@ -121,8 +129,10 @@ RcReply parseRcReply(int httpStatus, const QByteArray &body,
 }
 
 RcClient::RcClient(QObject *parent)
-    : QObject(parent), mNetwork(new QNetworkAccessManager(this)) {
+    : QObject(parent), mNetwork(new QNetworkAccessManager(this)),
+      mLongNetwork(new QNetworkAccessManager(this)) {
   mNetwork->setProxy(QNetworkProxy::NoProxy);
+  mLongNetwork->setProxy(QNetworkProxy::NoProxy);
 }
 
 RcClient::~RcClient() {
@@ -179,7 +189,18 @@ void RcClient::call(const QString &path, const QJsonObject &params,
     request.setTransferTimeout(timeoutMs);
   }
 
-  QNetworkReply *reply = mNetwork->post(
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+  // the default of 6 would keep the folder listings of the preemptive loading
+  // (up to 40 at a time) in a queue
+  QHttp1Configuration http1;
+  http1.setNumberOfConnectionsPerHost(kConnections);
+  request.setHttp1Configuration(http1);
+#endif
+
+  // the calls without a timeout (the listings) can each hold a connection for
+  // minutes: the others have their own, or they would time out in the queue
+  QNetworkAccessManager *network = timeoutMs > 0 ? mNetwork : mLongNetwork;
+  QNetworkReply *reply = network->post(
       request, QJsonDocument(params).toJson(QJsonDocument::Compact));
 
   QList<QMetaObject::Connection> connections;

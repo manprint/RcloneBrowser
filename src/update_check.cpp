@@ -65,6 +65,9 @@ void UpdateChecker::check(const QString &slug, const RcloneVersion &current) {
   request.setHeader(QNetworkRequest::UserAgentHeader,
                     QStringLiteral("RcloneBrowser"));
   request.setTransferTimeout(15000);
+  // one small answer: HTTP/2 has nothing to give here, and Qt's client for it
+  // has had crashes when the server closes the connection
+  request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
 

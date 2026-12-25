@@ -177,6 +177,7 @@ bool ListOfJobOptions::PersistToUserData() {
 
   if (filePath.isEmpty()) {
     qWarning() << "Could not determine tasks file location; tasks not saved.";
+    emit saveFailed(QString());
     return false;
   }
 
@@ -188,6 +189,8 @@ bool ListOfJobOptions::PersistToUserData() {
   if (!fileToSave.open(QIODevice::WriteOnly)) {
     qWarning() << "Could not open tasks file for writing:" << filePath << "-"
                << fileToSave.errorString();
+    emit saveFailed(QDir::toNativeSeparators(filePath) + ": " +
+                    fileToSave.errorString());
     return false;
   }
 
@@ -201,6 +204,8 @@ bool ListOfJobOptions::PersistToUserData() {
   if (!fileToSave.commit()) {
     qWarning() << "Could not save tasks file:" << filePath << "-"
                << fileToSave.errorString();
+    emit saveFailed(QDir::toNativeSeparators(filePath) + ": " +
+                    fileToSave.errorString());
     return false;
   }
 

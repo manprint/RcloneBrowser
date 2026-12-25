@@ -20,6 +20,9 @@ public:
 
 private:
   bool validateOptions();
+#if !defined(Q_OS_WIN)
+  bool ensureMountPoint();
+#endif
   Ui::MountDialog ui;
   QString mTarget;
 

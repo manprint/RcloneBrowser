@@ -1,15 +1,18 @@
 #pragma once
+#include <functional>
 #include "icon_cache.h"
 #include "job_options.h"
 #include "pch.h"
 #include "rclone_log.h"
 #include "serve_manager.h"
+#include "sleep_inhibitor.h"
 #include "ui_main_window.h"
 #ifdef Q_OS_MACOS
 #include "mac_os_power_saving.h"
 #endif
 
 class JobWidget;
+class MountWidget;
 class RcloneDaemon;
 class ServeJobWidget;
 class ServeManager;
@@ -54,10 +57,11 @@ private slots:
   void addStream(const QString &remote, const QString &stream,
                  const QString &remoteType, const QString &fileName);
 
-  void addNewMount(const QString &remote, const QString &folder,
-                   const QString &remoteType, const QStringList &args,
-                   const QString &script, const QString &uniqueId,
-                   const QString &info);
+  // returns the widget of the mount in the Jobs tab
+  MountWidget *addNewMount(const QString &remote, const QString &folder,
+                           const QString &remoteType, const QStringList &args,
+                           const QString &script, const QString &uniqueId,
+                           const QString &info);
 
   void addScheduler(const QString &taskId, const QString &taskName,
                     const QStringList &args);
@@ -72,6 +76,9 @@ private slots:
   bool saveSchedulerFile(void);
 
   void autoStartMounts(void);
+  // autoStartMounts() once: when the start delay is over and the config was
+  // read, i.e. any question for its password has been answered
+  void autoStartMountsWhenReady();
 
   // quit RB but only when all processes finished
   void quitApp(void);
@@ -86,8 +93,17 @@ private:
 
   // stops the rc daemon and waits for it (4 s at most); no-op when not running
   void stopDaemonAndWait();
-  // gives GetRclonePassword() to a running daemon, ignoring the reply
-  void unlockDaemonSilently();
+  // gives GetRclonePassword() to a running daemon, ignoring the reply; `then`
+  // runs after it, or at once without a password
+  void unlockDaemonSilently(const std::function<void()> &then = {});
+  // Runs `then` when the daemon runs: at once, or after its start. A daemon
+  // that failed is started again; false (and no `then`) when it was not
+  // started yet, i.e. rclone itself is not usable.
+  bool withBackend(const std::function<void()> &then);
+  // the daemon ended by itself: starts it again shortly, a few times at most
+  void restartCrashedDaemon();
+  // starts again the serves that ran when the daemon ended (mServesToRestart)
+  void restartServes();
   // one round of the ensureRcUnlocked() prompt loop
   void promptRcUnlock(bool wrongPassword);
   // both are created on first use, as children of this window
@@ -159,6 +175,25 @@ private:
   QList<RcloneLogEvent> mRecentDaemonLog;
   // rcd logs at DEBUG (options/set) because a serve asked for it
   bool mDaemonDebug = false;
+  // the daemon was Running before its last state change
+  bool mDaemonRan = false;
+  // when it was started again by itself, for the limit in time
+  QList<QElapsedTimer> mDaemonRestarts;
+  // the same for the mounts which ended by themselves, by folder
+  QHash<QString, QList<QElapsedTimer>> mMountRestarts;
+  // starts the ended mount again a bit later, not more than three times in ten
+  // minutes; `remount` is not called when the mount was closed meanwhile
+  void remountLater(MountWidget *mount, const QString &folder,
+                    const std::function<void()> &remount);
+  void showMountLost(const QString &message);
+  // counts one more restart in `restarts`, or returns false when there were
+  // three in the last ten minutes
+  static bool mayRestart(QList<QElapsedTimer> &restarts);
+#if defined(Q_OS_LINUX)
+  SleepInhibitor mSleepInhibitor; // held while transfers run
+#endif
+  // the serves that ended with the daemon; started again with the next one
+  QList<QPointer<ServeJobWidget>> mServesToRestart;
   // DEBUG for rcd while a pending or running serve (or `alsoDebug`, a start
   // about to be made) has --log-level DEBUG or -vv, else INFO
   void syncDaemonLogLevel(bool alsoDebug = false);
@@ -174,6 +209,9 @@ private:
   IconCache mIcons;
 
   bool mFirstTime = true;
+  bool mAutoStartDelayOver = false;
+  bool mRemotesListed = false;
+  bool mMountsAutoStarted = false;
   UpdateChecker *mRcloneUpdateChecker = nullptr;
   UpdateChecker *mBrowserUpdateChecker = nullptr;
   int mJobCount = 0;
@@ -201,6 +239,13 @@ private:
   bool mDoNotSort = false;
 
   bool canClose();
+  void requestQuit();
+  void requestStopTransfers();
+  int pendingUploads() const;
+  // the question about the running jobs is open
+  bool mQuitAsking = false;
+  // every job has ended: the window closes for good
+  bool mQuitNow = false;
   void closeEvent(QCloseEvent *ev) override;
   // What getConfigPassword() made of a failed rclone run that read the config
   enum class ConfigPasswordResult {

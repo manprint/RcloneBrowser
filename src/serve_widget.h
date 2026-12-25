@@ -35,8 +35,12 @@ public slots:
 
 public:
   // Saves the webdav-webui options (never the secret) when that type is
-  // selected, then closes with Accepted.
+  // selected, and with "remember last options" the type, address, user and
+  // read-only choice (never the password), then closes with Accepted.
   void accept() override;
+
+protected:
+  void showEvent(QShowEvent *event) override;
 
 private:
   QString type() const;
@@ -45,10 +49,14 @@ private:
   void buildWebuiGroup();
   void loadWebuiSettings();
   void saveWebuiSettings() const;
+  void loadLastServe();
+  void saveLastServe() const;
   WebuiOptions webuiOptions() const;
   void applyRules();
   void updateWarning();
   void updateOk();
+  void fitHeightLater();
+  void fitHeight();
 
   QString mFs;
   QString mLastDefaultAddr;
@@ -62,6 +70,7 @@ private:
   QLabel *mProblem;
   QDialogButtonBox *mButtons;
   QTabWidget *mTabs = nullptr;
+  QScrollArea *mScroll = nullptr;
   QString mDefaultOptions;
   QLabel *mDefaultOptionsLabel = nullptr;
   QPlainTextEdit *mExtra = nullptr;
@@ -74,6 +83,7 @@ private:
   QWidget *mWebuiAdvanced = nullptr;
   QLabel *mWebuiUnsupported = nullptr;
   QComboBox *mVfsCacheMode = nullptr;
+  QLineEdit *mVfsCacheMaxSize = nullptr;
   QCheckBox *mAllowDelete = nullptr;
   QCheckBox *mSearch = nullptr;
   QSpinBox *mSearchMaxDepth = nullptr;

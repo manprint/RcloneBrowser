@@ -38,8 +38,8 @@ struct RcReply {
 RcReply parseRcReply(int httpStatus, const QByteArray &body,
                      const QString &networkError);
 
-// Asynchronous client for the rcd HTTP API. Its QNetworkAccessManager never
-// uses a proxy: Basic-auth traffic to loopback must not leave the machine.
+// Asynchronous client for the rcd HTTP API. Its QNetworkAccessManagers never
+// use a proxy: Basic-auth traffic to loopback must not leave the machine.
 class RcClient : public QObject {
   Q_OBJECT
 
@@ -64,6 +64,8 @@ public:
 
 private:
   QNetworkAccessManager *mNetwork;
+  // the calls without a timeout
+  QNetworkAccessManager *mLongNetwork;
   QUrl mBase;
   RcCredentials mCredentials;
   // in-flight replies and the connections made to them

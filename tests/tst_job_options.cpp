@@ -1283,6 +1283,29 @@ private slots:
     }
     QCOMPARE(filters, (QStringList{QStringLiteral("+ *.jpg"), QStringLiteral("- **")}));
   }
+
+  // T-JO-SAVE-FAILED: tasks which cannot be written are reported (the change
+  // stayed in memory only, and nobody was told)
+  void T_JO_SAVE_FAILED() {
+    QVERIFY(QDir().mkpath(rbTestDir().path() + QStringLiteral("/home")));
+    qputenv("HOME", (rbTestDir().path() + QStringLiteral("/home")).toUtf8());
+    ListOfJobOptions *list = ListOfJobOptions::getInstance();
+    QFile::remove(tasksFile());
+    // a folder with the name of the file: no write, whoever runs the test
+    QVERIFY(QDir().mkpath(tasksFile()));
+    QSignalSpy failed(list, &ListOfJobOptions::saveFailed);
+    QSignalSpy updated(list, &ListOfJobOptions::tasksListUpdated);
+    JobOptions jo(true);
+    list->Persist(&jo);
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(failed.first().first().toString().contains(
+        QDir::toNativeSeparators(tasksFile())));
+    QCOMPARE(updated.count(), 0);
+    QVERIFY(QDir().rmdir(tasksFile()));
+    list->Forget(&jo);
+    QCOMPARE(failed.count(), 1);
+    QCOMPARE(updated.count(), 1);
+  }
 };
 
 QTEST_MAIN(TestJobOptions)

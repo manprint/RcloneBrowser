@@ -615,9 +615,7 @@ void ItemModel::load(const QPersistentModelIndex &parentIndex, Item *parent) {
 
   if (useRc) {
     QJsonObject params;
-    params["fs"] = rcListFs(
-        mRemote, parent->path.path(),
-        GetSettings()->value("Settings/remoteMode", "main").toString());
+    params["fs"] = rcListFs(mRemote, parent->path.path(), mRemoteMode);
     params["remote"] = "";
     params["opt"] = QJsonObject{{"noMimeType", true}};
     if (!GetSettings()->value("Settings/showHidden", true).toBool()) {
@@ -742,7 +740,8 @@ void ItemModel::load(const QPersistentModelIndex &parentIndex, Item *parent) {
   ls->start(GetRclone(),
             QStringList() << "lsjson"
                           << "--no-mimetype" << GetRcloneConf()
-                          << GetRemoteModeRcloneOptions() << GetShowHidden()
+                          << GetRemoteModeRcloneOptions(mRemoteMode)
+                          << GetShowHidden()
                           << GetDefaultOptionsList("defaultRcloneOptions")
                           << mRemote + ":" + parent->path.path(),
             QIODevice::ReadOnly);

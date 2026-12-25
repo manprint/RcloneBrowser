@@ -161,7 +161,18 @@ ServeDialog::ServeDialog(const QString &fs, const QStringList &types,
   generalLayout->addLayout(form);
   generalLayout->addWidget(mWebuiGroup);
   generalLayout->addStretch(1);
-  mTabs->addTab(general, tr("Serve options"));
+  // with the web interface's advanced options the fields are higher than a
+  // small screen, which must not push the buttons out of it
+  mScroll = new QScrollArea(mTabs);
+  mScroll->setObjectName("serveOptionsScroll");
+  mScroll->setFrameShape(QFrame::NoFrame);
+  mScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  mScroll->setWidgetResizable(true);
+  mScroll->setWidget(general);
+  // the tab's own background shows through
+  mScroll->viewport()->setAutoFillBackground(false);
+  general->setAutoFillBackground(false);
+  mTabs->addTab(mScroll, tr("Serve options"));
   mTabs->addTab(buildExtraTab(), tr("Extra options"));
 
   QVBoxLayout *layout = new QVBoxLayout(this);
@@ -173,11 +184,13 @@ ServeDialog::ServeDialog(const QString &fs, const QStringList &types,
   loadWebuiSettings();
 
   setTypes(types.isEmpty() ? builtInTypes() : types);
+  loadLastServe();
 
   connect(mType, &QComboBox::currentTextChanged, this, [this]() {
     applyRules();
     updateWarning();
     updateOk();
+    fitHeightLater();
   });
   connect(mAddr, &QLineEdit::textChanged, this, [this]() {
     updateWarning();
@@ -188,9 +201,11 @@ ServeDialog::ServeDialog(const QString &fs, const QStringList &types,
   connect(mPass, &QLineEdit::textChanged, this, [this]() { updateOk(); });
   for (QLineEdit *edit :
        {mSearchTimeout, mPublinkPaths, mSecret, mTokenExpiry, mResumeDir,
-        mResumeRetention, mEditMaxSize}) {
+        mResumeRetention, mEditMaxSize, mVfsCacheMaxSize}) {
     connect(edit, &QLineEdit::textChanged, this, [this]() { updateOk(); });
   }
+  connect(mVfsCacheMode, &QComboBox::currentTextChanged, this,
+          [this]() { updateOk(); });
   connect(mButtons, &QDialogButtonBox::accepted, this, &QDialog::accept);
   connect(mButtons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
@@ -217,7 +232,10 @@ ServeParams ServeDialog::params() const {
     p.flavor = QString(kWebuiFlavor);
     p.webui = webuiOptions();
     const QString mode = mVfsCacheMode->currentText();
-    p.vfsCacheMode = mode == QLatin1String("off") ? QString() : mode;
+    if (mode != QLatin1String("off")) {
+      p.vfsCacheMode = mode;
+      p.vfsCacheMaxSize = mVfsCacheMaxSize->text().trimmed();
+    }
   }
   p.optionTokens = optionTokens();
   p.options = parseServeOptions(p.optionTokens);
@@ -328,10 +346,51 @@ void ServeDialog::setWebuiCheckFailed(const QString &text) {
   updateOk();
 }
 
+void ServeDialog::showEvent(QShowEvent *event) {
+  QDialog::showEvent(event);
+  fitHeightLater();
+}
+
+// Once the layouts have placed what was just shown or hidden.
+void ServeDialog::fitHeightLater() {
+  QTimer::singleShot(0, this, &ServeDialog::fitHeight);
+}
+
+// Grows the dialog until its fields need no scrolling, as far as the screen
+// allows. It never shrinks: the size may be the user's own.
+void ServeDialog::fitHeight() {
+  if (!isVisible()) {
+    return;
+  }
+  QWidget *fields = mScroll->widget();
+  // no narrower than the fields, as there is no horizontal scrolling
+  mScroll->setMinimumWidth(fields->minimumSizeHint().width() +
+                           mScroll->verticalScrollBar()->sizeHint().width());
+  layout()->activate();
+  const int missing =
+      fields->layout()->totalHeightForWidth(mScroll->viewport()->width()) -
+      mScroll->viewport()->height();
+  if (missing <= 0 || isMaximized() || isFullScreen()) {
+    return;
+  }
+  const QRect available = screen()->availableGeometry();
+  const int frame = frameGeometry().height() - height();
+  const int height = qMin(this->height() + missing, available.height() - frame);
+  if (height <= this->height()) {
+    return;
+  }
+  resize(width(), height);
+  const int below = pos().y() + frame + height - (available.bottom() + 1);
+  if (below > 0) {
+    move(pos().x(), qMax(available.top(), pos().y() - below));
+  }
+}
+
 void ServeDialog::accept() {
   if (type() == kWebuiFlavor) {
     saveWebuiSettings();
   }
+  saveLastServe();
   QDialog::accept();
 }
 
@@ -425,6 +484,8 @@ void ServeDialog::updateOk() {
     problem = tr("A password needs a user name");
     ok = false;
   }
+  mVfsCacheMaxSize->setEnabled(mVfsCacheMode->currentText() !=
+                               QLatin1String("off"));
   if (type() == kWebuiFlavor) {
     if (mWebuiSupport == ServeManager::WebuiSupport::Yes) {
       mWebuiUnsupported->setVisible(false);
@@ -454,6 +515,11 @@ void ServeDialog::updateOk() {
       }
       if (problem.isEmpty() && !matchesSize(mEditMaxSize->text().trimmed())) {
         problem = tr("Invalid size: %1").arg(rowLabel(mEditMaxSize));
+      }
+      const QString cacheMax = mVfsCacheMaxSize->text().trimmed();
+      if (problem.isEmpty() && mVfsCacheMaxSize->isEnabled() &&
+          !cacheMax.isEmpty() && !matchesSize(cacheMax)) {
+        problem = tr("Invalid size: %1").arg(tr("VFS cache max size"));
       }
       if (!problem.isEmpty()) {
         ok = false;
@@ -548,6 +614,12 @@ void ServeDialog::buildWebuiGroup() {
       mWebuiGroup);
   vfsHint->setObjectName("vfsHint");
   vfsHint->setWordWrap(true);
+  mVfsCacheMaxSize = lineEdit("vfsCacheMaxSize", QString());
+  mVfsCacheMaxSize->setPlaceholderText(tr("no limit (e.g. 20G)"));
+  mVfsCacheMaxSize->setToolTip(
+      tr("How much disk space the cache may take. Without a limit it grows "
+         "with everything that is read, until a file has not been used for "
+         "--vfs-cache-max-age (1 hour)."));
 
   QFormLayout *basic = new QFormLayout;
   basic->addRow(mAllowDelete);
@@ -558,6 +630,7 @@ void ServeDialog::buildWebuiGroup() {
   basic->addRow(mUploadSettings);
   basic->addRow(mDirCount);
   basic->addRow(tr("VFS cache mode"), mVfsCacheMode);
+  basic->addRow(tr("VFS cache max size"), mVfsCacheMaxSize);
   basic->addRow(QString(), vfsHint);
 
   mSearchMaxDepth = spinBox("webuiSearchMaxDepth", 1, 1000, d.searchMaxDepth);
@@ -613,6 +686,7 @@ void ServeDialog::buildWebuiGroup() {
             mWebuiAdvancedToggle->setArrowType(open ? Qt::DownArrow
                                                     : Qt::RightArrow);
             mWebuiAdvanced->setVisible(open);
+            fitHeightLater();
           });
 
   QVBoxLayout *box = new QVBoxLayout(mWebuiGroup);
@@ -623,7 +697,7 @@ void ServeDialog::buildWebuiGroup() {
 }
 
 // The 17 remembered option keys (Enabled is the flavor, the secret is never
-// remembered, I-2) and the VFS cache mode: 18 settings keys.
+// remembered, I-2), the VFS cache mode and its size: 19 settings keys.
 void ServeDialog::loadWebuiSettings() {
   const auto settings = GetSettings();
   auto flag = [&](const char *key, QCheckBox *box) {
@@ -661,6 +735,7 @@ void ServeDialog::loadWebuiSettings() {
   text("EditMaxSize", mEditMaxSize);
   flag("DirCount", mDirCount);
   number("MultiZipMax", mMultiZipMax);
+  text("VfsCacheMaxSize", mVfsCacheMaxSize);
   const QString mode = settings->value(webuiKey("VfsCacheMode")).toString();
   const int index = mVfsCacheMode->findText(mode);
   if (index >= 0) {
@@ -690,4 +765,40 @@ void ServeDialog::saveWebuiSettings() const {
   settings->setValue(webuiKey("DirCount"), mDirCount->isChecked());
   settings->setValue(webuiKey("MultiZipMax"), mMultiZipMax->value());
   settings->setValue(webuiKey("VfsCacheMode"), mVfsCacheMode->currentText());
+  settings->setValue(webuiKey("VfsCacheMaxSize"),
+                     mVfsCacheMaxSize->text().trimmed());
+}
+
+// The choices of the last accepted dialog, with the preference the transfer
+// dialogs follow too. The password is never saved (I-2).
+void ServeDialog::loadLastServe() {
+  const auto settings = GetSettings();
+  if (!settings->value("Settings/rememberLastOptions").toBool()) {
+    return;
+  }
+  const int index =
+      mType->findText(settings->value("Serve/last/type").toString());
+  if (index < 0) {
+    return;
+  }
+  mType->setCurrentIndex(index);
+  const ServeTypeRules rules = serveTypeRules(type());
+  mLastDefaultAddr = rules.defaultAddr;
+  const QString addr = settings->value("Serve/last/addr").toString().trimmed();
+  mAddr->setText(addr.isEmpty() ? rules.defaultAddr : addr);
+  if (rules.loginAllowed) {
+    mUser->setText(settings->value("Serve/last/user").toString());
+  }
+  mReadOnly->setChecked(settings->value("Serve/last/readOnly", true).toBool());
+}
+
+void ServeDialog::saveLastServe() const {
+  const auto settings = GetSettings();
+  if (!settings->value("Settings/rememberLastOptions").toBool()) {
+    return;
+  }
+  settings->setValue("Serve/last/type", type());
+  settings->setValue("Serve/last/addr", mAddr->text().trimmed());
+  settings->setValue("Serve/last/user", mUser->text().trimmed());
+  settings->setValue("Serve/last/readOnly", mReadOnly->isChecked());
 }

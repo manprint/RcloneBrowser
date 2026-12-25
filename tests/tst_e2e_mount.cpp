@@ -1,16 +1,24 @@
 #include <QtTest>
 #include <QtWidgets>
 
+#if defined(Q_OS_UNIX)
+#include <signal.h>
+#endif
+
+#include "global.h"
+#include "main_window.h"
 #include "mount_launch.h"
 #include "mount_widget.h"
 #include "rb_test_support.h"
 #include "rc_client.h"
 #include "rclone_process.h"
+#include "utils.h"
 
 // MountWidget with a real rclone mount. The remote is a fake one ("fake", an
 // alias of a temporary folder) in a config of the test: no network, never the
 // user's remotes. The mount needs /dev/fuse and fusermount, which the default
-// dev.sh container lacks: T_E2E_MOUNT_FAKE runs only with RB_TEST_FUSE=1.
+// dev.sh container lacks: the tests which mount run only with RB_TEST_FUSE=1,
+// as in "scripts/dev.sh fuse".
 
 namespace {
 
@@ -156,6 +164,84 @@ private slots:
     QCOMPARE(widget.getUnmountingError(), QStringLiteral("0"));
     QCOMPARE(widget.getStatus(), QStringLiteral("1_zmount_finished"));
     QVERIFY(!QFile::exists(m.filePath(QStringLiteral("hello.txt"))));
+  }
+
+  // T-E2E-MOUNT-LOST: rclone is killed (the kernel does it when memory runs
+  // out). The dead mount it leaves in the folder is removed, and the window
+  // mounts the remote again by itself.
+  void T_E2E_MOUNT_LOST() {
+#if defined(Q_OS_LINUX)
+    if (qEnvironmentVariable("RB_TEST_FUSE") != QStringLiteral("1")) {
+      QTest::qSkip("RB_TEST_FUSE=1 not set (needs /dev/fuse and fusermount)",
+                   __FILE__, __LINE__);
+      return;
+    }
+    QTemporaryDir src, mnt, work;
+    QVERIFY(src.isValid() && mnt.isValid() && work.isValid());
+    const QString file = QDir(mnt.path()).filePath(QStringLiteral("hello.txt"));
+    QVERIFY(writeText(QDir(src.path()).filePath(QStringLiteral("hello.txt")),
+                      "hello"));
+    const QString conf =
+        QDir(work.path()).filePath(QStringLiteral("rclone.conf"));
+    QVERIFY(writeText(conf, QStringLiteral("[fake]\ntype = alias\nremote = %1\n")
+                                .arg(src.path())
+                                .toUtf8()));
+    {
+      auto settings = GetSettings();
+      settings->setValue(QStringLiteral("Settings/rclone"), rbRclone());
+      settings->setValue(QStringLiteral("Settings/rcloneConf"), conf);
+      settings->setValue(QStringLiteral("Settings/checkRcloneUpdates"), false);
+      settings->setValue(QStringLiteral("Settings/checkRcloneBrowserUpdates"),
+                         false);
+    }
+    SetRclone(rbRclone());
+    SetRcloneConf(conf);
+
+    MainWindow w;
+    QVERIFY(QMetaObject::invokeMethod(
+        &w, "addNewMount", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("fake:")), Q_ARG(QString, mnt.path()),
+        Q_ARG(QString, QStringLiteral("alias")),
+        Q_ARG(QStringList, (QStringList{QStringLiteral("mount"),
+                                        QStringLiteral("fake:"), mnt.path()})),
+        Q_ARG(QString, QString()), Q_ARG(QString, QStringLiteral("uid")),
+        Q_ARG(QString, QString())));
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(file), 20000);
+    const QPointer<MountWidget> first = w.findChild<MountWidget *>();
+    QVERIFY(first);
+    QTRY_COMPARE(mountsAt(mnt.path()), 1);
+
+    // the QProcess of the mount is a child of the window
+    qint64 pid = 0;
+    for (const QProcess *p : w.findChildren<QProcess *>()) {
+      if (p->arguments().value(0) == QStringLiteral("mount")) {
+        pid = p->processId();
+      }
+    }
+    QVERIFY(pid > 0);
+    QTest::qWait(500); // the widget has seen the mount (250 ms timer)
+    QCOMPARE(::kill(static_cast<pid_t>(pid), SIGKILL), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!first || !first->isRunning, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(mountsAt(mnt.path()), 0, 5000);
+
+    // 5 s later it is back, as one widget
+    QTRY_COMPARE_WITH_TIMEOUT(mountsAt(mnt.path()), 1, 20000);
+    QTRY_COMPARE_WITH_TIMEOUT(readText(file), QByteArray("hello"), 10000);
+    QTRY_VERIFY(!first);
+    const QList<MountWidget *> widgets = w.findChildren<MountWidget *>();
+    QCOMPARE(widgets.size(), 1);
+    MountWidget *second = widgets.first();
+    QVERIFY(second->isRunning);
+
+    // an unmount by the user is the end
+    QTest::qWait(500);
+    QSignalSpy lost(second, &MountWidget::lost);
+    second->cancel();
+    QTRY_VERIFY_WITH_TIMEOUT(!second->isRunning, 20000);
+    QCOMPARE(second->getStatus(), QStringLiteral("1_zmount_finished"));
+    QCOMPARE(mountsAt(mnt.path()), 0);
+    QCOMPARE(lost.count(), 0);
+#endif
   }
 };
 

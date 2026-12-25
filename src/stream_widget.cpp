@@ -56,6 +56,8 @@ StreamWidget::StreamWidget(QProcess *rclone, QProcess *player,
   font.setPointSize(font.pointSize() + fontsize);
 
   ui.output->setFont(font);
+  // rclone at -vv prints for as long as the stream plays
+  ui.output->setMaximumBlockCount(10000);
   ui.output->setVisible(false);
 
   QString iconsColour = settings->value("Settings/iconsColour").toString();

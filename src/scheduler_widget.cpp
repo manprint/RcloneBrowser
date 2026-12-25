@@ -42,6 +42,7 @@ SchedulerWidget::SchedulerWidget(const QString &taskId, const QString &taskName,
 
   ui.setupUi(this);
   auto settings = GetSettings();
+  mIconsColour = settings->value("Settings/iconsColour").toString();
 
   QString newInfo = "Scheduled task: " + taskName;
 
@@ -85,8 +86,6 @@ SchedulerWidget::SchedulerWidget(const QString &taskId, const QString &taskName,
   ui.saveSchedule->setEnabled(false);
   ui.saveStatus->hide();
   ui.cancelScheduleEdit->setEnabled(false);
-
-  QString mIconsColour = settings->value("Settings/iconsColour").toString();
 
   QString img_add = "";
 

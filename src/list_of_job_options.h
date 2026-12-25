@@ -19,6 +19,8 @@ public:
 
 signals:
   void tasksListUpdated();
+  // the tasks file could not be written; the tasks stay in memory only
+  void saveFailed(const QString &reason);
 
 private:
   static ListOfJobOptions *SavedJobOptions;

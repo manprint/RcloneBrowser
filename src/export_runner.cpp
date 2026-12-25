@@ -85,7 +85,26 @@ ProgressDialog *startExport(const QString &remote, const QString &path,
                      parser->feed(process->readAllStandardOutput());
                      parser->finish();
                      writeEntries();
+                     // a full disk shows here, or at the close on a network
+                     // folder: the list would be cut without a word
+                     file->flush();
+                     QString error = file->error() == QFile::NoError
+                                         ? QString()
+                                         : file->errorString();
                      file->close();
+                     if (error.isEmpty() && file->error() != QFile::NoError) {
+                       error = file->errorString();
+                     }
+                     if (!error.isEmpty()) {
+                       QMessageBox *box = new QMessageBox(
+                           QMessageBox::Warning, "Export",
+                           QString("The list could not be written to '%1', it "
+                                   "is not complete:\n%2")
+                               .arg(dst, error),
+                           QMessageBox::Ok, progress);
+                       box->setAttribute(Qt::WA_DeleteOnClose);
+                       box->open();
+                     }
                    });
 
   return progress;

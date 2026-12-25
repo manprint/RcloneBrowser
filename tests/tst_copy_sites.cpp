@@ -218,16 +218,17 @@ private slots:
     action->trigger();
     const QString mountText = clipboardText();
     const QStringList mountWords = parsePosix(mountText);
-    // what Run starts: the task argv, the default mount options of the
-    // preferences with their quotes removed, then --config; no credentials
+    // what Run starts: the default mount options of the preferences with their
+    // quotes removed, the task's own options (the last one wins in rclone),
+    // then --config; no credentials
     QCOMPARE(mountWords,
              (QStringList{QDir::toNativeSeparators(GetRclone()),
                           QStringLiteral("mount"), QStringLiteral("remote:"),
-                          QStringLiteral("/mnt/x y"), QStringLiteral("--rc"),
-                          QStringLiteral("--rc-addr"),
-                          QStringLiteral("localhost:5572"),
+                          QStringLiteral("/mnt/x y"),
                           QStringLiteral("--allow-other"),
                           QStringLiteral("--vfs-read-chunk-size=64M"),
+                          QStringLiteral("--rc"), QStringLiteral("--rc-addr"),
+                          QStringLiteral("localhost:5572"),
                           QStringLiteral("--config"), mConf}));
     QVERIFY(!mountText.contains(QStringLiteral("--rc-user")));
     QVERIFY(!mountText.contains(QStringLiteral("--rc-pass")));

@@ -20,6 +20,12 @@ QProcessEnvironment RcloneEnvironment(
 void ApplyRcloneEnvironment(QProcess *p,
                             RcloneEnvMode mode = RcloneEnvMode::Parsed);
 
+// For the destructor of a widget: ends the processes that are its children
+// while the widget is whole. Left to ~QWidget they would be deleted after its
+// members, and ~QProcess waits for a running process and emits finished() to
+// the handlers of the half-destroyed widget.
+void StopChildProcesses(QObject *owner);
+
 struct TransferArgs {
   QStringList args;    // user args without logging flags + the app-owned flags
   QString logFile;     // --log-file value, or RCLONE_LOG_FILE, or empty

@@ -150,14 +150,25 @@ void MainWindow::setupDaemonAndUpdateChecks() {
   connect(mDaemon, &RcloneDaemon::stateChanged, this,
           [this](RcloneDaemon::State state) {
             if (state == RcloneDaemon::State::Running) {
-              unlockDaemonSilently();
+              mDaemonRan = true;
+              // queued: the other handlers of this state come first
+              unlockDaemonSilently([this]() {
+                QTimer::singleShot(0, this, &MainWindow::restartServes);
+              });
+            } else if (state != RcloneDaemon::State::Failed) {
+              mDaemonRan = false;
             }
           });
   connect(mDaemon, &RcloneDaemon::failed, this, [this](const QString &msg) {
-    // no retry: the next Preferences accept or app start tries again
     statusBar()->showMessage(
         "rclone backend unavailable, using direct commands: " + msg);
     qWarning().noquote() << "rclone backend unavailable:" << msg;
+    // one that never came up is not tried again by itself: the next
+    // Preferences accept, serve or app start does
+    if (mDaemonRan) {
+      mDaemonRan = false;
+      restartCrashedDaemon();
+    }
   });
 
   connect(mRcloneUpdateChecker, &UpdateChecker::newerAvailable, this,
@@ -1067,6 +1078,7 @@ void MainWindow::setupJobsTab() {
         }
 
         // now safely terminate all running transfers
+        requestStopTransfers();
         int widgetsCount = ui.jobs->count();
         for (int i = widgetsCount - 2; i >= 0; i = i - 2) {
           QWidget *widget = ui.jobs->itemAt(i)->widget();
@@ -1174,6 +1186,16 @@ void MainWindow::setupListSignalsAndIcons() {
   QObject::connect(ListOfJobOptions::getInstance(),
                    &ListOfJobOptions::tasksListUpdated, this,
                    &MainWindow::listTasks);
+  // queued: the dialog that saves may still be open
+  QObject::connect(
+      ListOfJobOptions::getInstance(), &ListOfJobOptions::saveFailed, this,
+      [this](const QString &reason) {
+        QMessageBox::warning(this, tr("Tasks"),
+                             tr("The tasks could not be saved. The last change "
+                                "is lost when Rclone Browser ends.\n\n%1")
+                                 .arg(reason));
+      },
+      Qt::QueuedConnection);
 
   mUploadIcon = mArrowUpIcon;
   mDownloadIcon = mArrowDownIcon;
@@ -1297,12 +1319,7 @@ void MainWindow::setupTrayAndStartup() {
 
   QObject::connect(trayMenu->addAction("&Quit"), &QAction::triggered, this,
                    [=]() {
-                     if (canClose()) {
-                       saveQueueFile();
-                       saveSchedulerFile();
-                       stopDaemonAndWait();
-                       QApplication::quit();
-                     }
+                     requestQuit();
                    });
 
   mSystemTray.setContextMenu(trayMenu);
@@ -1342,7 +1359,10 @@ void MainWindow::setupTrayAndStartup() {
 
   // we start all auto mount tasks with 1s delay - so RB has chance to start
   // properly
-  QTimer::singleShot(1000, Qt::CoarseTimer, this, SLOT(autoStartMounts()));
+  QTimer::singleShot(1000, Qt::CoarseTimer, this, [this]() {
+    mAutoStartDelayOver = true;
+    autoStartMountsWhenReady();
+  });
 
   // start minimised to tray
   if ((settings->value("Settings/startMinimisedToTray").toBool())) {
@@ -1414,6 +1434,14 @@ MainWindow::sortListWidget(const QList<QListWidgetItem *> &list,
   return sortedList;
 }
 
+void MainWindow::autoStartMountsWhenReady() {
+  if (mMountsAutoStarted || !mAutoStartDelayOver || !mRemotesListed) {
+    return;
+  }
+  mMountsAutoStarted = true;
+  autoStartMounts();
+}
+
 void MainWindow::autoStartMounts(void) {
 
   // autostart all auto mounts from tasks list
@@ -1476,12 +1504,6 @@ void MainWindow::quitApp(void) {
       } else {
         emit stream->closed();
       }
-    } else if (auto serve = qobject_cast<ServeJobWidget *>(widget)) {
-      // the backend quits with the app: no rc call, nothing to wait for
-      if (serve->isRunning) {
-        serve->markFinished(tr("Rclone Browser quit"));
-      }
-      emit serve->closed();
     }
   };
 
@@ -1509,9 +1531,20 @@ void MainWindow::quitApp(void) {
 
   if (processActive == false) {
     // no running widget - bye bye - quitting at last
+    // the serves end with the backend: no rc call, nothing to wait for
+    for (int i = ui.jobs->count() - 2; i >= 0; i = i - 2) {
+      if (auto serve =
+              qobject_cast<ServeJobWidget *>(ui.jobs->itemAt(i)->widget())) {
+        if (serve->isRunning) {
+          serve->markFinished(tr("Rclone Browser quit"));
+        }
+        emit serve->closed();
+      }
+    }
     saveQueueFile();
     saveSchedulerFile();
     stopDaemonAndWait();
+    mQuitNow = true;
     QApplication::quit();
   } else {
     // something still running we check again a bit later then
@@ -1935,6 +1968,11 @@ ServeManager *MainWindow::serveManager() {
                   for (ServeJobWidget *w : serveJobs()) {
                     if (w->isRunning) {
                       w->markFinished(tr("Backend stopped"));
+                      // the next daemon (after a crash, or with the rclone
+                      // just set in Preferences) starts it again
+                      if (w->canRestart() && !mAppQuittingStatus) {
+                        mServesToRestart << w;
+                      }
                     }
                   }
                 }
@@ -1960,7 +1998,9 @@ ServeManager *MainWindow::serveManager() {
 
 void MainWindow::openServeDialog(const QString &fs) {
   if (!daemonRunning()) {
-    statusBar()->showMessage(tr("Serve requires the rclone backend"));
+    if (!withBackend([this, fs]() { openServeDialog(fs); })) {
+      statusBar()->showMessage(tr("Serve requires the rclone backend"));
+    }
     return;
   }
   ServeDialog dlg(fs, serveManager()->types(), this);
@@ -2172,7 +2212,14 @@ ServeJobWidget *MainWindow::addServeJob(const ServeEntry &e,
       return;
     }
     if (!daemonRunning()) {
-      statusBar()->showMessage(tr("Serve requires the rclone backend"));
+      const QPointer<ServeJobWidget> guard(widget);
+      if (!withBackend([guard]() {
+            if (guard) {
+              emit guard->restartRequested();
+            }
+          })) {
+        statusBar()->showMessage(tr("Serve requires the rclone backend"));
+      }
       return;
     }
     // the widget goes back to Starting; it counts as a job again
@@ -2201,6 +2248,26 @@ ServeJobWidget *MainWindow::addServeJob(const ServeEntry &e,
         [guard](const RcReply &reply) {
           if (guard && reply.ok) {
             guard->appendStats(parseRcloneStats(reply.result));
+          }
+        },
+        10000);
+  });
+
+  // what its cache has still to upload, for the question at its stop
+  QObject::connect(widget, &ServeJobWidget::uploadsRequested, this, [=]() {
+    if (!global.daemon || !daemonRunning()) {
+      return;
+    }
+    const QPointer<ServeJobWidget> guard(widget);
+    global.daemon->client()->call(
+        QStringLiteral("vfs/stats"),
+        QJsonObject{{QStringLiteral("fs"), widget->fs()}}, widget,
+        [guard](const RcReply &reply) {
+          // an error is a serve without a VFS, or two of the same remote with
+          // different options, which rclone cannot tell apart
+          if (guard) {
+            guard->setPendingUploads(
+                reply.ok ? parseVfsUploads(reply.result).pending() : 0);
           }
         },
         10000);
@@ -2368,6 +2435,9 @@ void MainWindow::rcloneListRemotes() {
           remotes = parseListRemotesJson(p->readAllStandardOutput());
         }
         if (remotes) {
+          mRemotesListed = true;
+          // not from in here: the mounts start their processes
+          QTimer::singleShot(0, this, &MainWindow::autoStartMountsWhenReady);
           QStyle *style = qApp->style();
 
           // sort remotes by name in plain character-code order (case
@@ -2556,14 +2626,92 @@ void MainWindow::stopDaemonAndWait() {
   QObject::disconnect(conn);
 }
 
-void MainWindow::unlockDaemonSilently() {
+void MainWindow::unlockDaemonSilently(const std::function<void()> &then) {
   const QString password = GetRclonePassword();
   if (mDaemon->state() != RcloneDaemon::State::Running || password.isEmpty()) {
+    if (then) {
+      then();
+    }
     return;
   }
   mDaemon->client()->call("config/unlock",
                           QJsonObject{{"configPassword", password}}, this,
-                          [](const RcReply &) {});
+                          [then](const RcReply &) {
+                            if (then) {
+                              then();
+                            }
+                          });
+}
+
+bool MainWindow::withBackend(const std::function<void()> &then) {
+  if (daemonRunning()) {
+    then();
+    return true;
+  }
+  if (mDaemon->state() == RcloneDaemon::State::Stopped) {
+    return false;
+  }
+  statusBar()->showMessage(tr("Starting the rclone backend..."));
+  auto *context = new QObject(this);
+  connect(mDaemon, &RcloneDaemon::stateChanged, context,
+          [this, context, then](RcloneDaemon::State state) {
+            if (state == RcloneDaemon::State::Starting) {
+              return;
+            }
+            mDaemon->disconnect(context);
+            context->deleteLater();
+            if (state == RcloneDaemon::State::Running) {
+              statusBar()->clearMessage();
+              // after the config is unlocked and the serve manager is ready
+              unlockDaemonSilently(
+                  [this, then]() { QTimer::singleShot(0, this, then); });
+            }
+          });
+  // does nothing when it is starting already
+  mDaemon->start();
+  return true;
+}
+
+bool MainWindow::mayRestart(QList<QElapsedTimer> &restarts) {
+  const qint64 kWindowMs = 10 * 60 * 1000;
+  const int kMaxRestarts = 3;
+  while (!restarts.isEmpty() && restarts.first().hasExpired(kWindowMs)) {
+    restarts.removeFirst();
+  }
+  if (restarts.size() >= kMaxRestarts) {
+    return false;
+  }
+  QElapsedTimer now;
+  now.start();
+  restarts << now;
+  return true;
+}
+
+void MainWindow::restartCrashedDaemon() {
+  if (mAppQuittingStatus || !mayRestart(mDaemonRestarts)) {
+    mServesToRestart.clear();
+    return;
+  }
+  QTimer::singleShot(2000, this, [this]() {
+    if (!mAppQuittingStatus && !mQuitNow &&
+        mDaemon->state() == RcloneDaemon::State::Failed) {
+      mDaemon->start();
+    }
+  });
+}
+
+void MainWindow::restartServes() {
+  if (!daemonRunning() || mAppQuittingStatus) {
+    return;
+  }
+  const QList<QPointer<ServeJobWidget>> serves = mServesToRestart;
+  mServesToRestart.clear();
+  for (const QPointer<ServeJobWidget> &serve : serves) {
+    // not one closed or started again meanwhile
+    if (serve && !serve->isRunning) {
+      emit serve->restartRequested();
+    }
+  }
 }
 
 void MainWindow::ensureRcUnlocked() {
@@ -2683,6 +2831,31 @@ MainWindow::getConfigPassword(int exitCode, const QByteArray &stderrBytes) {
   return ConfigPasswordResult::NotPasswordProblem;
 }
 
+// Asks every running transfer to end, all at once: cancel() then waits for each
+// of them, and the waits do not add up.
+void MainWindow::requestStopTransfers() {
+  for (int i = ui.jobs->count() - 2; i >= 0; i = i - 2) {
+    if (auto transfer = qobject_cast<JobWidget *>(ui.jobs->itemAt(i)->widget())) {
+      transfer->requestStop();
+    }
+  }
+}
+
+// The files the caches of the running mounts and serves have still to upload,
+// as last seen.
+int MainWindow::pendingUploads() const {
+  int pending = 0;
+  for (int i = ui.jobs->count() - 2; i >= 0; i = i - 2) {
+    QWidget *widget = ui.jobs->itemAt(i)->widget();
+    if (auto mount = qobject_cast<MountWidget *>(widget)) {
+      pending += mount->isRunning ? mount->pendingUploads() : 0;
+    } else if (auto serve = qobject_cast<ServeJobWidget *>(widget)) {
+      pending += serve->isRunning ? serve->pendingUploads() : 0;
+    }
+  }
+  return pending;
+}
+
 bool MainWindow::canClose() {
   if (mJobCount == 0) {
     return true;
@@ -2693,12 +2866,23 @@ bool MainWindow::canClose() {
   ui.tabs->setCurrentIndex(1);
   showNormal();
 
-  int button = QMessageBox::question(
-      this, "Rclone Browser",
-      QString("There are %1 job(s) running.\n"
-              "\nDo you want to stop them and quit?")
-          .arg(mJobCount),
-      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+  QString question = QString("There are %1 job(s) running.\n"
+                             "\nDo you want to stop them and quit?")
+                         .arg(mJobCount);
+  const int uploads = pendingUploads();
+  if (uploads > 0) {
+    question +=
+        "\n\n" +
+        tr("%n file(s) in the cache of the mounts and serves are not uploaded "
+           "yet. They stay in the cache of this computer, and rclone uploads "
+           "them when the same remote is mounted or served again with the same "
+           "cache options.",
+           nullptr, uploads);
+  }
+
+  int button = QMessageBox::question(this, "Rclone Browser", question,
+                                     QMessageBox::Yes | QMessageBox::No,
+                                     QMessageBox::No);
 
   if (!wasVisible) {
     hide();
@@ -2709,6 +2893,7 @@ bool MainWindow::canClose() {
     // we make close process aware that it is quitting
     mAppQuittingStatus = true;
 
+    requestStopTransfers();
     int widgetsCount = ui.jobs->count();
     for (int i = widgetsCount - 2; i >= 0; i = i - 2) {
       QWidget *widget = ui.jobs->itemAt(i)->widget();
@@ -2731,13 +2916,9 @@ bool MainWindow::canClose() {
         } else {
           emit stream->closed();
         }
-      } else if (auto serve = qobject_cast<ServeJobWidget *>(widget)) {
-        if (serve->isRunning) {
-          serve->markFinished(tr("Rclone Browser quit"));
-        } else {
-          emit serve->closed();
-        }
       }
+      // a serve runs in the backend until the app really quits (quitApp): a
+      // mount that cannot be unmounted cancels the quit
     }
     return true;
   }
@@ -2745,7 +2926,14 @@ bool MainWindow::canClose() {
 }
 
 void MainWindow::closeEvent(QCloseEvent *ev) {
-  if (mCloseToTray && isVisible()) {
+  // QApplication::quit() closes the window first, and an ignored close event
+  // stops the quit
+  if (mQuitNow) {
+    ev->accept();
+    return;
+  }
+
+  if (mCloseToTray && isVisible() && !mAppQuittingStatus) {
 #ifdef Q_OS_MACOS
     osxHideDockIcon();
 #endif
@@ -2755,13 +2943,25 @@ void MainWindow::closeEvent(QCloseEvent *ev) {
     return;
   }
 
-  if (canClose()) {
-    // quitApp() will wait for everything to finish
-    quitApp();
-    ev->ignore();
-  } else {
-    ev->ignore();
+  ev->ignore();
+  requestQuit();
+}
+
+// Asks about the running jobs, then quits when all of them have ended. A
+// second request while the first one is asking or waiting does nothing.
+void MainWindow::requestQuit() {
+  if (mQuitAsking || mAppQuittingStatus) {
+    return;
   }
+  mQuitAsking = true;
+  const bool quit = canClose();
+  mQuitAsking = false;
+  if (!quit) {
+    return;
+  }
+  mAppQuittingStatus = true;
+  // quitApp() will wait for everything to finish
+  quitApp();
 }
 
 void MainWindow::addTransfer(const QString &message, const QString &source,
@@ -2840,6 +3040,9 @@ void MainWindow::addTransfer(const QString &message, const QString &source,
 #endif
 #if defined(Q_OS_MACOS)
           mMacOsPowerSaving->resumePowerSaving();
+#endif
+#if defined(Q_OS_LINUX)
+          mSleepInhibitor.stop();
 #endif
           // run custom script
           auto settings = GetSettings();
@@ -3153,6 +3356,9 @@ void MainWindow::addTransfer(const QString &message, const QString &source,
 #if defined(Q_OS_MACOS)
   mMacOsPowerSaving->suspendPowerSaving();
 #endif
+#if defined(Q_OS_LINUX)
+  mSleepInhibitor.start();
+#endif
 
   // run custom script
   auto settings = GetSettings();
@@ -3185,35 +3391,33 @@ void MainWindow::addTransfer(const QString &message, const QString &source,
   sortJobs();
 }
 
-// The mount arguments plus the default mount options of the preferences and
-// --config: what addNewMount hands to buildMountLaunch.
+// The mount arguments with the default mount options of the preferences (an
+// option of the mount itself wins) and --config: what addNewMount hands to
+// buildMountLaunch.
 QStringList MainWindow::mountArgsWithDefaults(const QStringList &args) {
-  QStringList argsFinal = args;
-
   // get default mount options
   auto settings = GetSettings();
   QString opt = settings->value("Settings/mount").toString();
 
+  QStringList defaults;
   if (!opt.isEmpty()) {
     // split on spaces but not if inside quotes e.g. --option-1 --option-2="arg1
     // arg2" --option-3 arg3 should generate "--option-1" "--option-2=\"arg1
     // arg2\"" "--option-3" "arg3"
     for (QString arg : opt.split(QRegularExpression(" (?=[^\"]*(\"[^\"]*\"[^\"]*)*$)"))) {
       if (!arg.isEmpty()) {
-        argsFinal << arg.replace("\"", "");
+        defaults << arg.replace("\"", "");
       }
     }
   }
 
-  argsFinal << GetRcloneConf();
-
-  return argsFinal;
+  return withDefaultMountOptions(args, defaults) + GetRcloneConf();
 }
 
-void MainWindow::addNewMount(const QString &remote, const QString &folder,
-                             const QString &remoteType, const QStringList &args,
-                             const QString &script, const QString &uniqueId,
-                             const QString &info) {
+MountWidget *MainWindow::addNewMount(
+    const QString &remote, const QString &folder, const QString &remoteType,
+    const QStringList &args, const QString &script, const QString &uniqueId,
+    const QString &info) {
 
   if (remoteType == "") {
   }
@@ -3307,12 +3511,63 @@ void MainWindow::addNewMount(const QString &remote, const QString &folder,
     setTasksButtons();
   });
 
+  // an ended mount is started again as it was, and leaves the list
+  const auto remount = [=]() {
+    MountWidget *next =
+        addNewMount(remote, folder, remoteType, args, script, uniqueId, info);
+    emit widget->closed();
+    return next;
+  };
+  QObject::connect(widget, &MountWidget::remountRequested, this,
+                   [remount]() { remount(); });
+  QObject::connect(widget, &MountWidget::lost, this, [=]() {
+    remountLater(widget, folder, [remount]() { remount()->setReplacesLost(); });
+  });
+
   mount->setProcessEnvironment(ml.env);
   mount->start(GetRclone(), ml.args, QIODevice::ReadOnly);
 
   ui.buttonStopAllJobs->setEnabled(mTransferJobCount != 0);
   ui.buttonCleanNotRunning->setEnabled(mJobCount != (ui.jobs->count() - 2) / 2);
   sortJobs();
+  return widget;
+}
+
+void MainWindow::remountLater(MountWidget *mount, const QString &folder,
+                              const std::function<void()> &remount) {
+  if (mAppQuittingStatus || mQuitNow) {
+    return;
+  }
+  QList<QElapsedTimer> &restarts = mMountRestarts[folder];
+  if (!mayRestart(restarts)) {
+    showMountLost(tr("The mount %1 ended again. Rclone Browser does not try "
+                     "it any more, see its output in the Jobs tab.")
+                      .arg(folder));
+    return;
+  }
+  // 5 s, 15 s, 45 s: the network may need a while to come back
+  int delay = 5000;
+  for (qsizetype i = 1; i < restarts.size(); ++i) {
+    delay *= 3;
+  }
+  showMountLost(tr("The mount %1 ended by itself. It is mounted again in %2 "
+                   "seconds.")
+                    .arg(folder)
+                    .arg(delay / 1000));
+  const QPointer<MountWidget> alive(mount);
+  QTimer::singleShot(delay, this, [this, alive, remount]() {
+    if (alive && !alive->isRunning && !mAppQuittingStatus && !mQuitNow) {
+      remount();
+    }
+  });
+}
+
+// In the status bar, and as a notification when the window is not in view.
+void MainWindow::showMountLost(const QString &message) {
+  statusBar()->showMessage(message, 15000);
+  if (!isActiveWindow() && mSystemTray.isVisible()) {
+    mSystemTray.showMessage(tr("Mount"), message, QSystemTrayIcon::Warning);
+  }
 }
 
 void MainWindow::addStream(const QString &remote, const QString &rawStream,
@@ -3485,107 +3740,59 @@ void MainWindow::sortJobs() {
     return;
   }
 
-  int widgetsCount = ui.jobs->count();
-  int move = widgetsCount > 2 ? widgetsCount - 4 : 0;
-  QDateTime dt;
-  QDateTime widgetStartDateTime;
-  QString widgetStatus = 0;
-  QString ws;
-
-  for (int i = 0; i < (widgetsCount - 2) / 2 - 1; i = i + 1) {
-
-    for (int j = widgetsCount - 4; j >= i * 2; j = j - 2) {
-
-      QWidget *widget = ui.jobs->itemAt(j)->widget();
-
-      if (auto transfer = qobject_cast<JobWidget *>(widget)) {
-        widgetStartDateTime = transfer->getStartDateTime();
-        widgetStatus = transfer->getStatus();
-
-      } else if (auto mount = qobject_cast<MountWidget *>(widget)) {
-        widgetStartDateTime = mount->getStartDateTime();
-        widgetStatus = mount->getStatus();
-
-      } else if (auto stream = qobject_cast<StreamWidget *>(widget)) {
-        widgetStartDateTime = stream->getStartDateTime();
-        widgetStatus = stream->getStatus();
-
-      } else if (auto serve = qobject_cast<ServeJobWidget *>(widget)) {
-        widgetStartDateTime = serve->getStartDateTime();
-        widgetStatus = serve->getStatus();
-      }
-
-      if (mJobsSort == "byDate") {
-        if (j == widgetsCount - 4) {
-          move = j;
-          dt = widgetStartDateTime;
-        } else {
-          if (mJobsTimeSortOrder) {
-            if (dt > widgetStartDateTime) {
-              move = j;
-              dt = widgetStartDateTime;
-            }
-          } else {
-            if (dt < widgetStartDateTime) {
-              move = j;
-              dt = widgetStartDateTime;
-            }
-          }
-        }
-      }
-
-      if (mJobsSort == "byStatus") {
-
-        if (j == widgetsCount - 4) {
-          move = j;
-          ws = widgetStatus;
-        } else {
-          if (mJobsStatusSortOrder) {
-            if (ws > widgetStatus) {
-              move = j;
-              ws = widgetStatus;
-            }
-          } else {
-            if (ws < widgetStatus) {
-              move = j;
-              ws = widgetStatus;
-            }
-          }
-        }
-      }
-
-    } // for (int j
-
-    // move to top
-    QWidget *widget = ui.jobs->itemAt(move)->widget();
-    QWidget *widget_line = ui.jobs->itemAt(move + 1)->widget();
-    auto line = qobject_cast<QFrame *>(widget_line);
-
-    if (auto transfer = qobject_cast<JobWidget *>(widget)) {
-      ui.jobs->removeWidget(transfer);
-      ui.jobs->removeWidget(line);
-      ui.jobs->insertWidget(i * 2, transfer);
-      ui.jobs->insertWidget(i * 2 + 1, line);
-    } else if (auto mount = qobject_cast<MountWidget *>(widget)) {
-      ui.jobs->removeWidget(mount);
-      ui.jobs->removeWidget(line);
-      ui.jobs->insertWidget(i * 2, mount);
-      ui.jobs->insertWidget(i * 2 + 1, line);
-    } else if (auto stream = qobject_cast<StreamWidget *>(widget)) {
-      ui.jobs->removeWidget(stream);
-      ui.jobs->removeWidget(line);
-      ui.jobs->insertWidget(i * 2, stream);
-      ui.jobs->insertWidget(i * 2 + 1, line);
-    } else if (auto serve = qobject_cast<ServeJobWidget *>(widget)) {
-      ui.jobs->removeWidget(serve);
-      ui.jobs->removeWidget(line);
-      ui.jobs->insertWidget(i * 2, serve);
-      ui.jobs->insertWidget(i * 2 + 1, line);
-    } else {
-      //
-      break;
+  struct Row {
+    QWidget *widget;
+    QWidget *line;
+    QDateTime start;
+    QString status;
+  };
+  QList<Row> rows;
+  // the last two items of the layout are no job
+  const int pairs = (ui.jobs->count() - 2) / 2;
+  for (int p = 0; p < pairs; ++p) {
+    Row row{ui.jobs->itemAt(p * 2)->widget(),
+            ui.jobs->itemAt(p * 2 + 1)->widget(), QDateTime(), QString()};
+    if (auto transfer = qobject_cast<JobWidget *>(row.widget)) {
+      row.start = transfer->getStartDateTime();
+      row.status = transfer->getStatus();
+    } else if (auto mount = qobject_cast<MountWidget *>(row.widget)) {
+      row.start = mount->getStartDateTime();
+      row.status = mount->getStatus();
+    } else if (auto stream = qobject_cast<StreamWidget *>(row.widget)) {
+      row.start = stream->getStartDateTime();
+      row.status = stream->getStatus();
+    } else if (auto serve = qobject_cast<ServeJobWidget *>(row.widget)) {
+      row.start = serve->getStartDateTime();
+      row.status = serve->getStatus();
     }
-  } //  for (int i
+    rows.append(row);
+  }
+
+  // stable: jobs with the same status or time keep their places
+  QList<Row> sorted = std::move(rows);
+  if (mJobsSort == "byDate") {
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [this](const Row &a, const Row &b) {
+                       return mJobsTimeSortOrder ? a.start < b.start
+                                                 : b.start < a.start;
+                     });
+  } else if (mJobsSort == "byStatus") {
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [this](const Row &a, const Row &b) {
+                       return mJobsStatusSortOrder ? a.status < b.status
+                                                   : b.status < a.status;
+                     });
+  }
+
+  for (int p = 0; p < pairs; ++p) {
+    if (ui.jobs->itemAt(p * 2)->widget() == sorted.at(p).widget) {
+      continue;
+    }
+    ui.jobs->removeWidget(sorted.at(p).widget);
+    ui.jobs->removeWidget(sorted.at(p).line);
+    ui.jobs->insertWidget(p * 2, sorted.at(p).widget);
+    ui.jobs->insertWidget(p * 2 + 1, sorted.at(p).line);
+  }
 
   applyJobsFilter();
 

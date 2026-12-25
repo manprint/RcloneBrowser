@@ -2,6 +2,10 @@
 #include <QtTest>
 #include <QtWidgets>
 
+#if defined(Q_OS_UNIX)
+#include <signal.h>
+#endif
+
 #include "global.h"
 #include "main_window.h"
 #include "rb_test_support.h"
@@ -319,6 +323,60 @@ private slots:
     QVERIFY(message);
     QCOMPARE(message->text(), QStringLiteral("Backend stopped"));
     QCOMPARE(tabs->tabText(1), QStringLiteral("Jobs"));
+
+    // (7a) the next backend (new rclone in Preferences) starts it again
+    global.daemon->start();
+    QTRY_COMPARE_WITH_TIMEOUT(davJob->state(), ServeJobWidget::State::Serving,
+                              20000);
+    QCOMPARE(httpGetStatus(urlOf(davJob) + QStringLiteral("a%20b.txt")), 200);
+    QCOMPARE(tabs->tabText(1), QStringLiteral("Jobs (1)"));
+
+#if defined(Q_OS_UNIX)
+    // (7b) a backend that dies comes up again by itself, and so does its serve
+    const QString beforeCrash = davJob->serveId();
+    const qint64 pid = global.daemon->processId();
+    QVERIFY(pid > 0);
+    QCOMPARE(::kill(pid_t(pid), SIGKILL), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(davJob->state(), ServeJobWidget::State::Finished,
+                              10000);
+    QTRY_COMPARE_WITH_TIMEOUT(davJob->state(), ServeJobWidget::State::Serving,
+                              20000);
+    QVERIFY(global.daemon->processId() != pid);
+    QVERIFY(davJob->serveId() != beforeCrash);
+    QCOMPARE(httpGetStatus(urlOf(davJob) + QStringLiteral("a%20b.txt")), 200);
+    QCOMPARE(serveWidgetsInLayout(w), 1);
+#endif
+
+    // (7c) what the cache of a serve has still to upload reaches its widget
+    ServeParams cached = dav;
+    cached.readOnly = false;
+    cached.optionTokens = QStringList{
+        QStringLiteral("--vfs-cache-mode"), QStringLiteral("writes"),
+        QStringLiteral("--vfs-write-back"), QStringLiteral("1h")};
+    cached.options = parseServeOptions(cached.optionTokens);
+    QVERIFY(cached.options.error.isEmpty());
+    QVERIFY(QDir().mkpath(mDir.filePath("cached")));
+    cached.fs = QStringLiteral("loc:") + mDir.filePath("cached");
+    w.startServe(cached);
+    QTRY_COMPARE_WITH_TIMEOUT(serveWidgetsInLayout(w), 2, 10000);
+    ServeJobWidget *cachedJob = nullptr;
+    for (ServeJobWidget *job : serveWidgets(w)) {
+      cachedJob = job == davJob ? cachedJob : job;
+    }
+    QVERIFY(cachedJob);
+    {
+      QNetworkAccessManager net;
+      QNetworkReply *put = net.put(
+          QNetworkRequest(QUrl(urlOf(cachedJob) + QStringLiteral("new.txt"))),
+          QByteArray("not uploaded yet"));
+      QTRY_VERIFY_WITH_TIMEOUT(put->isFinished(), 10000);
+      QCOMPARE(put->error(), QNetworkReply::NoError);
+      delete put;
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(cachedJob->pendingUploads(), 1, 15000);
+    cachedJob->cancel();
+    QTRY_COMPARE_WITH_TIMEOUT(cachedJob->state(),
+                              ServeJobWidget::State::Finished, 10000);
 
     // (8) the File menu has no Serves action any more
     QVERIFY(w.findChild<QAction *>(QStringLiteral("actionServes")) == nullptr);

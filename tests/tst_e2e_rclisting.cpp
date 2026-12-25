@@ -285,10 +285,12 @@ private slots:
     }
     QVERIFY(viaRc.size() >= 8);
 
-    GetSettings()->setValue("Settings/remoteMode", "shared");
+    // a Drive mode another tab left in the settings is not this view's
+    GetSettings()->setValue("Settings/remoteMode", "trash");
     {
       IconCache icons;
       ItemModel model(&icons, "loc", nullptr);
+      model.setRemoteMode("shared");
       QModelIndex root;
       loadModel(model, dir.path(), root);
       if (QTest::currentTestFailed()) {

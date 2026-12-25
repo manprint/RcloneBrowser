@@ -428,7 +428,18 @@ private slots:
     QStringList got = readLines(txt);
     got.sort();
     QCOMPARE(got, quoted);
+    QVERIFY(!p2->findChild<QMessageBox *>());
     delete p2;
+
+#ifdef Q_OS_LINUX
+    // a full disk: the user is told that the list is not complete
+    ProgressDialog *p3 =
+        startExport("loc", src.path(), options, "/dev/full", true, nullptr);
+    QVERIFY(p3);
+    QTRY_VERIFY_WITH_TIMEOUT(p3->findChild<QMessageBox *>(), 30000);
+    QVERIFY(p3->findChild<QMessageBox *>()->text().contains("/dev/full"));
+    delete p3;
+#endif
   }
 
   // T-E2E-REMOTES: the call rcloneListRemotes makes, with a temporary config.
