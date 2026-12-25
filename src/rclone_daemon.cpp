@@ -11,7 +11,9 @@
 
 namespace {
 
-const int kStartTimeoutMs = 10000;
+// a config on a slow disk, a virus scanner or a busy login (autostart) can take
+// most of it
+const int kStartTimeoutMs = 30000;
 const int kQuitTimeoutMs = 2000;
 const int kKillDelayMs = 3000;
 

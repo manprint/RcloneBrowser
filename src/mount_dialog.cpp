@@ -1,6 +1,7 @@
 #include "mount_dialog.h"
 #include "global.h"
 #include "list_of_job_options.h"
+#include "mount_launch.h"
 #include "utils.h"
 
 MountDialog::MountDialog(const QString &remote, const QDir &path,
@@ -152,6 +153,9 @@ MountDialog::MountDialog(const QString &remote, const QDir &path,
   if (!mIsEditMode) {
     mTarget = remote + ":" + path.path();
     ui.remoteToMount->setText(mTarget);
+    // a free port chosen by rclone: "Refresh cache" and the warning about
+    // pending uploads need the remote control. An emptied field turns it off.
+    ui.le_rcPort->setText("0");
   } else {
     putJobOptions();
   }
@@ -370,7 +374,7 @@ void MountDialog::shrink() {
 
 #if !defined(Q_OS_WIN)
 QString MountDialog::getMountPoint() const {
-  return ui.le_mountPointNotWin->text();
+  return normalizeMountPoint(ui.le_mountPointNotWin->text());
 }
 #endif
 
@@ -417,8 +421,8 @@ QStringList MountDialog::getOptions() {
   mJobOptions->source = mTarget;
 
 #if !defined(Q_OS_WIN)
-  list << ui.le_mountPointNotWin->text();
-  mJobOptions->dest = ui.le_mountPointNotWin->text();
+  list << getMountPoint();
+  mJobOptions->dest = getMountPoint();
 #endif
 
 #if defined(Q_OS_WIN)
@@ -515,6 +519,41 @@ QStringList MountDialog::getOptions() {
   return list;
 }
 
+#if !defined(Q_OS_WIN)
+// rclone mounts on an existing folder only: offers to create a missing one.
+bool MountDialog::ensureMountPoint() {
+  const QString path = getMountPoint();
+  // stat of a dead FUSE mount fails: such a folder is there, and rclone tells
+  // what is wrong with it
+  if (mountsAt(QDir::cleanPath(path)) > 0) {
+    return true;
+  }
+  const QFileInfo info(path);
+  if (info.isDir()) {
+    return true;
+  }
+  if (info.exists()) {
+    QMessageBox::warning(
+        this, "Warning",
+        tr("The mount point\n\n%1\n\nis a file, not a folder.").arg(path));
+    return false;
+  }
+  if (QMessageBox::question(
+          this, tr("Mount point"),
+          tr("The mount point\n\n%1\n\ndoes not exist. Create it?").arg(path),
+          QMessageBox::Yes | QMessageBox::No,
+          QMessageBox::Yes) != QMessageBox::Yes) {
+    return false;
+  }
+  if (!QDir().mkpath(path)) {
+    QMessageBox::critical(this, "Error",
+                          tr("Cannot create the folder\n\n%1").arg(path));
+    return false;
+  }
+  return true;
+}
+#endif
+
 bool MountDialog::validateOptions() {
 
 #if !defined(Q_OS_WIN)
@@ -602,6 +641,14 @@ void MountDialog::done(int r) {
     if (!validateOptions()) {
       return;
     }
+#if !defined(Q_OS_WIN)
+    // only for a run: a task may be saved before its folder is there
+    if (!ensureMountPoint()) {
+      ui.tabWidget->setCurrentIndex(0);
+      ui.le_mountPointNotWin->setFocus(Qt::FocusReason::OtherFocusReason);
+      return;
+    }
+#endif
     mountOptionsWriteSettings();
   }
 

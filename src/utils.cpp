@@ -309,10 +309,11 @@ double RemotesIconScaleFromSetting(const QString &value) {
 }
 
 QStringList GetRemoteModeRcloneOptions() {
-  auto settings = GetSettings();
-  QString googleDriveMode =
-      settings->value("Settings/remoteMode", "main").toString();
+  return GetRemoteModeRcloneOptions(
+      GetSettings()->value("Settings/remoteMode", "main").toString());
+}
 
+QStringList GetRemoteModeRcloneOptions(const QString &googleDriveMode) {
   QStringList driveSharedOption;
 
   if (googleDriveMode == "shared") {

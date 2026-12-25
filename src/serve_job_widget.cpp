@@ -5,6 +5,9 @@
 
 namespace {
 
+// how often the cache of a serve is asked for its uploads
+const int kUploadsPollMs = 5000;
+
 QLineEdit *readOnlyLine(const QString &name, QWidget *parent) {
   auto *e = new QLineEdit(parent);
   e->setObjectName(name);
@@ -149,6 +152,12 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
   QObject::connect(mStatsTimer, &QTimer::timeout, this,
                    [this]() { emit statsRequested(); });
 
+  mUploadsTimer = new QTimer(this);
+  mUploadsTimer->setObjectName("uploadsTimer");
+  mUploadsTimer->setInterval(kUploadsPollMs);
+  QObject::connect(mUploadsTimer, &QTimer::timeout, this,
+                   [this]() { emit uploadsRequested(); });
+
   QObject::connect(mShowDetails, &QToolButton::toggled, this,
                    [this](bool checked) {
                      mDetails->setVisible(checked);
@@ -175,7 +184,7 @@ ServeJobWidget::ServeJobWidget(const ServeEntry &entry,
                    [this]() { emit restartRequested(); });
 
   QObject::connect(mCancel, &QToolButton::clicked, this,
-                   [this]() { cancel(); });
+                   [this]() { askStop(); });
 
   applyDisplayType();
   applyEntry();
@@ -215,6 +224,20 @@ void ServeJobWidget::appendStats(const RcloneStats &stats) {
     mHaveStatsBaseline = true;
     return;
   }
+  // an idle serve: rclone repeats the same line at every interval, which fills
+  // the output and pushes the lines that matter out of it
+  if (mHaveLastStats && stats.bytes == mLastStats.bytes &&
+      stats.totalBytes == mLastStats.totalBytes &&
+      stats.transfers == mLastStats.transfers &&
+      stats.totalTransfers == mLastStats.totalTransfers &&
+      stats.checks == mLastStats.checks && stats.errors == mLastStats.errors &&
+      stats.deletes == mLastStats.deletes &&
+      stats.renames == mLastStats.renames &&
+      stats.transferring.isEmpty() && mLastStats.transferring.isEmpty()) {
+    return;
+  }
+  mLastStats = stats;
+  mHaveLastStats = true;
   const QDateTime now = QDateTime::currentDateTime();
   RcloneLogEvent e;
   e.kind = RcloneLogEvent::Kind::Log;
@@ -261,6 +284,8 @@ QStringList ServeJobWidget::filterFields() const {
 
 QString ServeJobWidget::serveId() const { return mEntry.id; }
 
+QString ServeJobWidget::fs() const { return mEntry.fs; }
+
 ServeParams ServeJobWidget::params() const { return mParams; }
 
 bool ServeJobWidget::canRestart() const { return !mParams.type.isEmpty(); }
@@ -273,9 +298,28 @@ void ServeJobWidget::adoptParams(const ServeParams &p,
   applyState();
 }
 
+int ServeJobWidget::pendingUploads() const {
+  return mState == State::Serving ? mPendingUploads : 0;
+}
+
+void ServeJobWidget::setPendingUploads(int files) {
+  if (mState != State::Serving || files == mPendingUploads) {
+    return;
+  }
+  mPendingUploads = files;
+  applyState();
+}
+
 void ServeJobWidget::startStats() {
   mStatsTimer->stop();
   mHaveStatsBaseline = false;
+  mHaveLastStats = false;
+  // restic has no VFS; an adopted serve may have one, so it is asked
+  mUploadsTimer->stop();
+  if (mState == State::Serving && !mParams.readOnly &&
+      mEntry.type != QLatin1String("restic")) {
+    mUploadsTimer->start();
+  }
   const qint64 ms = mParams.options.output.statsMs;
   if (mState != State::Serving || ms <= 0) {
     return;
@@ -308,8 +352,10 @@ void ServeJobWidget::markRunning(const ServeEntry &e) {
   }
   if (mState == State::Serving && e.id == mEntry.id) {
     // the same serve listed again: only its address may differ
-    if (mEntry.addr != e.addr) {
+    if (serveUrl(mEntry) != serveUrl(e) || mEntry.addr != e.addr) {
       mEntry.addr = e.addr;
+      mEntry.tls = e.tls;
+      mEntry.baseUrl = e.baseUrl;
       applyEntry();
     }
     // still listed after a stop request: the stop failed, Stop is usable again
@@ -354,6 +400,8 @@ void ServeJobWidget::markFinished(const QString &reason) {
   isRunning = false;
   mStopping = false;
   mStatsTimer->stop();
+  mUploadsTimer->stop();
+  mPendingUploads = 0;
   mFinishDateTime = QDateTime::currentDateTime();
   appendOutput(reason.isEmpty() ? QStringLiteral("Finished") : reason);
   showMessage(reason);
@@ -376,6 +424,29 @@ void ServeJobWidget::markStartFailed(const QString &message) {
   applyState();
   updateStartFinishInfo();
   emit finished();
+}
+
+void ServeJobWidget::askStop() {
+  const int files = pendingUploads();
+  if (files > 0 && !mStopping) {
+    const QPointer<ServeJobWidget> self(this);
+    QMessageBox box(
+        QMessageBox::Warning, tr("Stop serve"),
+        tr("%n file(s) written to this serve are not uploaded yet.\n\nThey stay "
+           "in the cache of this computer, and rclone uploads them when the "
+           "same remote is served or mounted again with the same cache "
+           "options.\n\nDo you want to stop it now?",
+           nullptr, files),
+        QMessageBox::Yes | QMessageBox::No, this);
+    box.setDefaultButton(QMessageBox::No);
+    box.setTextFormat(Qt::PlainText);
+    // it may have ended while the question was open: cancel() would close it
+    if (box.exec() != QMessageBox::Yes || !self ||
+        mState != State::Serving) {
+      return;
+    }
+  }
+  cancel();
 }
 
 void ServeJobWidget::cancel() {
@@ -451,6 +522,15 @@ void ServeJobWidget::applyState() {
   }
   mShowDetails->setStyleSheet(style);
   mShowDetails->setText(text);
+  const int uploads = pendingUploads();
+  const QString detailsTip =
+      uploads > 0 ? tr("%n file(s) still to upload", nullptr, uploads)
+                  : QStringLiteral("Show details");
+  mShowDetails->setToolTip(detailsTip);
+  mShowDetails->setStatusTip(detailsTip);
+  if (serving && !mStopping) {
+    showMessage(uploads > 0 ? detailsTip : QString());
+  }
 
   const QString cancelTip = active ? "Stop" : "Close";
   mCancel->setToolTip(cancelTip);

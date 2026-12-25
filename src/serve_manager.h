@@ -33,7 +33,8 @@ struct WebuiOptions {
 // travel in the rc POST body (I-5).
 // `flavor` is the display flavor of a webdav serve (kWebuiFlavor or empty);
 // `webui` is used only for the webui flavor; a non-empty `vfsCacheMode`
-// (minimal, writes, full) is sent as "vfs_cache_mode". `optionTokens` are the
+// (minimal, writes, full) is sent as "vfs_cache_mode", and with it a non-empty
+// `vfsCacheMaxSize` as "vfs_cache_max_size". `optionTokens` are the
 // default serve options of the preferences followed by the dialog's Extra
 // options, as typed (no credentials: parseServeOptions refuses them), and
 // `options` what parseServeOptions made of them.
@@ -43,6 +44,7 @@ struct ServeParams {
   QString flavor;
   WebuiOptions webui;
   QString vfsCacheMode;
+  QString vfsCacheMaxSize;
   QStringList optionTokens;
   ServeOptions options;
 };
@@ -57,7 +59,8 @@ QJsonObject webuiOptionsBlock(const WebuiOptions &o, bool enabled);
 
 // {type, fs, addr}; "user" when not empty, "pass" when not empty, "read_only"
 // (JSON bool true) when readOnly; for sftp always "authorized_keys": "" (see
-// the .cpp); "vfs_cache_mode" when vfsCacheMode is not empty; then every key
+// the .cpp); "vfs_cache_mode" when vfsCacheMode is not empty, followed by
+// "vfs_cache_max_size" when vfsCacheMaxSize is not empty; then every key
 // of options.params, which replaces a key above of the same name (the options
 // come last, as on a command line). Nothing is trimmed and no other key is
 // ever added (never a webui* key): rclone rejects keys a serve type does not
@@ -66,8 +69,12 @@ QJsonObject serveStartParams(const ServeParams &p);
 
 // A running serve as serve/list reports it. There is deliberately no password
 // field: serve/list echoes params.pass and params.user in clear text.
+// `tls` (--cert and --key) and `baseUrl` (--baseurl, "/path" or empty) are
+// what its URL needs.
 struct ServeEntry {
   QString id, addr, type, fs;
+  bool tls = false;
+  QString baseUrl;
 };
 Q_DECLARE_METATYPE(ServeEntry)
 
@@ -88,12 +95,16 @@ extern const QLatin1String kWebuiCheckFailed;
 // '-'), user and pass are never copied. A non-array "list" gives no entries.
 QVector<ServeEntry> parseServeList(const QJsonObject &reply);
 
+// Sets e.tls and e.baseUrl from the parameters of a serve/start.
+void applyServeUrlParams(ServeEntry &e, const QJsonObject &params);
+
 // reply["types"], strings only, in order.
 QStringList parseServeTypes(const QJsonObject &reply);
 
 // The address to give a client: http, webdav, restic, s3 and dlna are
-// "http://<addr>/", ftp, sftp and nfs use their own scheme, an unknown type
-// gives the bare address. The address is used literally ("[::]:4321" stays).
+// "http://<addr>/" ("https" with e.tls, followed by "<e.baseUrl>/"), ftp, sftp
+// and nfs use their own scheme, an unknown type gives the bare address. The
+// address is used literally ("[::]:4321" stays).
 QString serveUrl(const ServeEntry &e);
 
 // What the dialog may offer per serve type (rclone 1.75.2, probed against a

@@ -94,6 +94,65 @@ private slots:
     QCOMPARE(stop.count(), 2);
   }
 
+  // T-SJW-UPLOADS: the files its cache still has to upload are shown, and Stop
+  // asks before it ends such a serve.
+  void T_SJW_UPLOADS() {
+    ServeParams p = httpParams();
+    p.type = "webdav";
+    ServeEntry e = httpEntry();
+    e.type = "webdav";
+    ServeJobWidget w(e, "webdav", p);
+    w.show();
+    w.announceServing();
+    auto *timer = child<QTimer>(w, "uploadsTimer");
+    auto *message = child<QLabel>(w, "message");
+    auto *cancel = child<QToolButton>(w, "cancel");
+    QSignalSpy asked(&w, &ServeJobWidget::uploadsRequested);
+    QSignalSpy stop(&w, &ServeJobWidget::stopRequested);
+    QVERIFY(timer->isActive());
+    timer->start(10);
+    QTRY_VERIFY(asked.count() > 0);
+    timer->stop();
+
+    QCOMPARE(w.pendingUploads(), 0);
+    w.setPendingUploads(3);
+    QCOMPARE(w.pendingUploads(), 3);
+    QVERIFY(message->isVisible());
+    QCOMPARE(message->text(), QString("3 file(s) still to upload"));
+
+    auto answer = [](QMessageBox::StandardButton b, QString *text) {
+      QTimer::singleShot(0, qApp, [b, text]() {
+        auto *box = qobject_cast<QMessageBox *>(qApp->activeModalWidget());
+        QVERIFY(box);
+        *text = box->text();
+        box->button(b)->click();
+      });
+    };
+    QString text;
+    answer(QMessageBox::No, &text);
+    cancel->click();
+    QVERIFY2(text.startsWith("3 file(s) written to this serve"),
+             qPrintable(text));
+    QCOMPARE(stop.count(), 0);
+    answer(QMessageBox::Yes, &text);
+    cancel->click();
+    QCOMPARE(stop.count(), 1);
+
+    // the end clears it: Close asks nothing
+    w.markFinished("Stopped");
+    QCOMPARE(w.pendingUploads(), 0);
+    QCOMPARE(message->text(), QString("Stopped"));
+    QSignalSpy closed(&w, &ServeJobWidget::closed);
+    cancel->click();
+    QCOMPARE(closed.count(), 1);
+
+    // a read-only serve has nothing to upload
+    p.readOnly = true;
+    ServeJobWidget ro(e, "webdav", p);
+    ro.announceServing();
+    QVERIFY(!child<QTimer>(ro, "uploadsTimer")->isActive());
+  }
+
   void T_SJW_RESTART() {
     ServeJobWidget w(httpEntry(), "http", httpParams());
     w.show();
@@ -346,6 +405,15 @@ private slots:
     QVERIFY2(infoOut->toPlainText().contains(
                  "INFO  :           2 B / 2 B, 100%, 0 B/s, ETA -"),
              qPrintable(infoOut->toPlainText()));
+    // an idle serve does not repeat the line at every interval
+    const int busy = infoOut->blockCount();
+    info.appendStats(later);
+    info.appendStats(later);
+    QCOMPARE(infoOut->blockCount(), busy);
+    later.bytes = 1003;
+    later.totalBytes = 1003;
+    info.appendStats(later);
+    QCOMPARE(infoOut->blockCount(), busy + 1);
     // counters below the baseline (a reset): a new baseline, no line
     const int lines = infoOut->blockCount();
     info.appendStats(RcloneStats());

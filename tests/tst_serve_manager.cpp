@@ -174,10 +174,60 @@ private slots:
     }
     QCOMPARE(o.size(), 4);
 
+    p.vfsCacheMaxSize = "20G";
+    QCOMPARE(serveStartParams(p).value("vfs_cache_max_size").toString(),
+             QString("20G"));
+    // the same option typed in the Extra options wins
+    p.options = parseServeOptions({"--vfs-cache-max-size", "5G"});
+    QVERIFY(p.options.error.isEmpty());
+    QCOMPARE(serveStartParams(p).value("vfs_cache_max_size").toString(),
+             QString("5G"));
+    p.options = ServeOptions();
+
+    // without a cache there is no size to limit
     p.vfsCacheMode.clear();
     const QJsonObject plain = serveStartParams(p);
     QVERIFY(!plain.contains("vfs_cache_mode"));
     QCOMPARE(plain.size(), 3);
+  }
+
+  // T-SRV-URL-TLS: a serve with a certificate is https, and --baseurl is part
+  // of its address; both come from the start's parameters and from serve/list.
+  void T_SRV_URL_TLS() {
+    ServeEntry e = entry("webdav", "[::]:4321");
+    applyServeUrlParams(e, serveStartParams(ServeParams()));
+    QVERIFY(!e.tls);
+    QVERIFY(e.baseUrl.isEmpty());
+
+    ServeParams p;
+    p.type = "webdav";
+    p.fs = "r:";
+    p.options = parseServeOptions(
+        {"--cert", "/c.pem", "--key", "/k.pem", "--baseurl", "/dav/a/"});
+    QVERIFY2(p.options.error.isEmpty(), qPrintable(p.options.error));
+    applyServeUrlParams(e, serveStartParams(p));
+    QVERIFY(e.tls);
+    QCOMPARE(e.baseUrl, QString("/dav/a"));
+    QCOMPARE(serveUrl(e), QString("https://[::]:4321/dav/a/"));
+    QCOMPARE(serveBrowserUrl(e), QString("https://127.0.0.1:4321/dav/a/"));
+
+    const QVector<ServeEntry> list = parseServeList(jsonOf(
+        R"({"list":[{"id":"http-1","addr":"127.0.0.1:1","params":
+            {"type":"http","fs":"r:","baseurl":"x","cert":"","key":""}}]})"));
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(serveUrl(list.at(0)), QString("http://127.0.0.1:1/x/"));
+
+    // a started serve carries them too
+    Fake fake;
+    fake.script["serve/start"] =
+        okReply(QJsonObject{{"id", "http-9"}, {"addr", "127.0.0.1:9"}});
+    ServeManager m(fake.fn());
+    QSignalSpy started(&m, &ServeManager::started);
+    p.type = "http";
+    m.start(p);
+    QTRY_COMPARE(started.count(), 1);
+    QCOMPARE(serveUrl(started.at(0).at(1).value<ServeEntry>()),
+             QString("https://127.0.0.1:9/dav/a/"));
   }
 
   // T-WEBUI-BLOCK

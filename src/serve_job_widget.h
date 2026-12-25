@@ -34,6 +34,7 @@ public:
   // The texts the Jobs filter searches, read live.
   QStringList filterFields() const; // {displayType, entry.fs, serveUrl(entry)}
   QString serveId() const;          // "" while Starting after a restart
+  QString fs() const;
   ServeParams params() const;
   bool canRestart() const; // !params.type.isEmpty()
   void adoptParams(const ServeParams &p, const QString &displayType);
@@ -69,10 +70,18 @@ public:
   // A line of Rclone Browser's own (start, stop, the end), masked the same.
   void appendOutput(const QString &line);
 
+  // The files its VFS cache has still to upload, as last told by
+  // setPendingUploads(); 0 unless Serving.
+  int pendingUploads() const;
+  void setPendingUploads(int files);
+
 public slots:
   // Serving: emit stopRequested(id), disable, text "  Stopping".
   // Finished/Error: emit closed(). Starting (or already stopping): no-op.
   void cancel();
+  // What the Stop button does: cancel(), after a question when files of the
+  // cache are not uploaded yet.
+  void askStop();
 
 signals:
   void stopRequested(const QString &id);
@@ -84,6 +93,9 @@ signals:
   // at every interval, until the serve ends. The owner answers with
   // appendStats().
   void statsRequested();
+  // While Serving, at a slow interval and only for a serve that can write: the
+  // owner answers with setPendingUploads().
+  void uploadsRequested();
 
 private:
   void applyState();
@@ -116,6 +128,11 @@ private:
   QLineEdit *mAddress;
   QLineEdit *mOptions;
   QTimer *mStatsTimer;
+  QTimer *mUploadsTimer;
+  int mPendingUploads = 0;
+  // the last stats written, without the time: an idle serve does not repeat it
+  RcloneStats mLastStats;
+  bool mHaveLastStats = false;
   bool mHaveStatsBaseline = false;
   RcloneStats mStatsBaseline;
   QLabel *mStartFinishInfo;

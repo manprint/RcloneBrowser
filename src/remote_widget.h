@@ -77,10 +77,12 @@ private:
   QStringList
   getSelectionFilteringPatterns(const QModelIndexList &multiSelection);
 
-  // folders' indexes with already preloaded subfolders
-  QModelIndexList mPreemptiveLoadingListDone;
+  // folders with already preloaded subfolders. The items, not the indexes:
+  // sorting changes the row of an index, and the sets are searched for every
+  // folder of the remote
+  QSet<const Item *> mPreemptiveLoadingListDone;
   // folders already refreshed itself
-  QModelIndexList mPreemptiveLoadingListDoneNodes;
+  QSet<const Item *> mPreemptiveLoadingListDoneNodes;
   // queue of folders to refresh (preload)
   QModelIndexList mPreemptiveLoadingList;
   // queue of expanded folders still refreshing to refresh later all subfolders
@@ -113,7 +115,7 @@ private:
   void forgetRemovedRows(const QModelIndex &parent, int first, int last);
   void dropForgottenIndexes();
 
-  // actionServe: one folder selected and a Running daemon
+  // actionServe: one folder selected and a daemon that runs or can be started
   void updateServeAction();
   QString mServeToolTip, mServeStatusTip;
 

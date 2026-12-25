@@ -1636,6 +1636,19 @@ void MainWindow::listTasks() {
       taskNameDisplay = jo->description;
     }
 
+    // a scheduled task: its name in the scheduler follows the task's, and the
+    // tasks list marks it. Before the item is added: the list is sorted, a name
+    // changed later would move the item under a loop over the rows
+    for (int j = ui.schedulers->count() - 2; j >= 0; j = j - 2) {
+      auto scheduler =
+          qobject_cast<SchedulerWidget *>(ui.schedulers->itemAt(j)->widget());
+      if (scheduler &&
+          scheduler->getSchedulerTaskId() == jo->uniqueId.toString()) {
+        scheduler->updateTaskName(jo->description);
+        taskNameDisplay = jo->description + " (*Sch)";
+      }
+    }
+
     JobOptionsListWidgetItem *item = new JobOptionsListWidgetItem(
         jo, jobIcon, taskNameDisplay, "uniqueID_placeholder_task");
     ui.tasksListWidget->addItem(item);
@@ -1782,53 +1795,6 @@ void MainWindow::listTasks() {
     }   // for i
 
     saveQueueFile();
-  }
-
-  // update schedulers tasks names and add "(*Sch)" to tasks' names
-
-  // loop over all tasks
-  for (int i = 0; i < ui.tasksListWidget->count(); i = i + 1) {
-    JobOptionsListWidgetItem *item =
-        static_cast<JobOptionsListWidgetItem *>(ui.tasksListWidget->item(i));
-    JobOptions *joTasks = item->GetData();
-
-    // loop over all schedulers
-    int schedulersCount = ui.schedulers->count();
-    for (int j = schedulersCount - 2; j >= 0; j = j - 2) {
-      QWidget *widget = ui.schedulers->itemAt(j)->widget();
-
-      if (auto scheduler = qobject_cast<SchedulerWidget *>(widget)) {
-
-        if (joTasks->uniqueId.toString() == scheduler->getSchedulerTaskId()) {
-
-          // update task name in scheduler
-
-          scheduler->updateTaskName(joTasks->description);
-
-          // update task name in tasks list + " (scheduled)"
-          delete ui.tasksListWidget->takeItem(i);
-
-          QIcon jobIcon = mDownloadIcon;
-
-          if (joTasks->jobType == JobOptions::JobType::Download) {
-            if (joTasks->operation == JobOptions::Mount) {
-              jobIcon = mMountIcon;
-            } else {
-              jobIcon = mDownloadIcon;
-            }
-          }
-          if (joTasks->jobType == JobOptions::JobType::Upload) {
-            jobIcon = mUploadIcon;
-          }
-
-          JobOptionsListWidgetItem *item_insert = new JobOptionsListWidgetItem(
-              joTasks, jobIcon, joTasks->description + " (*Sch)",
-              "placeholder");
-
-          ui.tasksListWidget->insertItem(i, item_insert);
-        }
-      }
-    }
   }
 
   // restore active tasks colours

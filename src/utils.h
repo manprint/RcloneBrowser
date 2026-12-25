@@ -31,6 +31,8 @@ QStringList GetDefaultOptionsList(const QString &settingsOptions);
 // stays one argument. Empty for a blank command.
 QStringList SplitStreamCommand(const QString &stream, const QString &fileName);
 QStringList GetRemoteModeRcloneOptions();
+// the same for a given Google Drive mode ("main", "shared" or "trash")
+QStringList GetRemoteModeRcloneOptions(const QString &googleDriveMode);
 // remotes icon size setting -> multiplier; accepts a number ("2.5") or
 // one of the old letter values (XS, S, M, L, XL, XXL)
 double RemotesIconScaleFromSetting(const QString &value);

@@ -38,6 +38,10 @@ public:
 
 public slots:
   void cancel();
+  // Asks rclone to end without waiting for it (not on Windows, where a console
+  // program cannot be asked): it aborts its multipart uploads, removes the
+  // partial files and releases the lock of bisync. cancel() calls it too.
+  void requestStop();
   QString getUniqueID();
   QString getRequestId();
   QString getTransferMode();
@@ -52,6 +56,8 @@ private:
   Ui::JobWidget ui;
 
   QProcess *mProcess;
+  // runs since requestStop()
+  QElapsedTimer mStopAsked;
   TransferMonitor *mMonitor = nullptr;
   QFile *mLogFile = nullptr;
 

@@ -35,7 +35,8 @@ public slots:
 
 public:
   // Saves the webdav-webui options (never the secret) when that type is
-  // selected, then closes with Accepted.
+  // selected, and with "remember last options" the type, address, user and
+  // read-only choice (never the password), then closes with Accepted.
   void accept() override;
 
 private:
@@ -45,6 +46,8 @@ private:
   void buildWebuiGroup();
   void loadWebuiSettings();
   void saveWebuiSettings() const;
+  void loadLastServe();
+  void saveLastServe() const;
   WebuiOptions webuiOptions() const;
   void applyRules();
   void updateWarning();
@@ -74,6 +77,7 @@ private:
   QWidget *mWebuiAdvanced = nullptr;
   QLabel *mWebuiUnsupported = nullptr;
   QComboBox *mVfsCacheMode = nullptr;
+  QLineEdit *mVfsCacheMaxSize = nullptr;
   QCheckBox *mAllowDelete = nullptr;
   QCheckBox *mSearch = nullptr;
   QSpinBox *mSearchMaxDepth = nullptr;

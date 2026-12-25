@@ -8,6 +8,9 @@
 #include "utils.h"
 
 namespace {
+// how long rclone gets to clean up after it was asked to end
+constexpr int kStopWaitMs = 3000;
+
 QString transferTooltip(const RcloneTransferItem &item) {
   return QStringLiteral("File name: %1\nSize: %2 / %3\nSpeed: %4 (avg %5)\nETA: %6")
       .arg(item.name, formatBytes(item.bytes),
@@ -519,16 +522,35 @@ void JobWidget::noteLogProblem(const QString &error) {
                              error);
 }
 
+void JobWidget::requestStop() {
+  if (!isRunning || mStopAsked.isValid()) {
+    return;
+  }
+  mStopAsked.start();
+  mJobFinalStatus = "stopped";
+  mStatus = "2_transfer_stopped";
+#if !defined(Q_OS_WIN32)
+  mProcess->terminate();
+#endif
+}
+
 void JobWidget::cancel() {
   if (!isRunning) {
     return;
   }
 
-  mJobFinalStatus = "stopped";
-  mStatus = "2_transfer_stopped";
-
-  mProcess->kill();
-  mProcess->waitForFinished();
+  requestStop();
+#if !defined(Q_OS_WIN32)
+  // the queue starts its next task when this returns: wait here
+  const qint64 left = kStopWaitMs - mStopAsked.elapsed();
+  if (left > 0 && mProcess->state() != QProcess::NotRunning) {
+    mProcess->waitForFinished(static_cast<int>(left));
+  }
+#endif
+  if (mProcess->state() != QProcess::NotRunning) {
+    mProcess->kill();
+    mProcess->waitForFinished();
+  }
 
   ui.showDetails->setStyleSheet(
       "QToolButton { border: 0; color: red; font-weight: bold;}");
