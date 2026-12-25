@@ -603,7 +603,10 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent) {
   });
 }
 
-PreferencesDialog::~PreferencesDialog() {}
+PreferencesDialog::~PreferencesDialog() {
+  // the rclone of the "Test" button
+  StopChildProcesses(this);
+}
 
 QString PreferencesDialog::getRclone() const {
   return QDir::fromNativeSeparators(ui.rclone->text().trimmed());

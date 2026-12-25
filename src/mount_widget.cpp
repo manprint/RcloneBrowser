@@ -456,7 +456,10 @@ MountWidget::MountWidget(QProcess *process, const QString &remote,
       Qt::QueuedConnection);
 }
 
-MountWidget::~MountWidget() {}
+MountWidget::~MountWidget() {
+  // the post-mount script and an unmount
+  StopChildProcesses(this);
+}
 
 void MountWidget::setRcUrl(const QUrl &url) {
   mRcUrl = url;

@@ -196,6 +196,18 @@ TransferArgs PrepareTransferArgs(const QStringList &args,
   return ta;
 }
 
+void StopChildProcesses(QObject *owner) {
+  const auto processes = owner->findChildren<QProcess *>(
+      QString(), Qt::FindDirectChildrenOnly);
+  for (QProcess *p : processes) {
+    p->disconnect();
+    if (p->state() != QProcess::NotRunning) {
+      p->kill();
+      p->waitForFinished(2000);
+    }
+  }
+}
+
 ConfigLoadProblem classifyConfigLoadError(int exitCode,
                                           const QByteArray &stderrBytes) {
   if (exitCode == 0) {

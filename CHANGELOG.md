@@ -36,6 +36,7 @@ Quitting and transfers:
 
 Remotes, tasks and performance:
 
+-   FIXED: Rclone Browser could crash when a window was closed while its rclone still ran: a remote tab closed right after it was opened (since 2.5.0), the Preferences during "Test", the Delete window, a mount during its post-mount script
 -   FIXED: Google Drive: with two tabs in different modes (own files, shared with me, trash), opening a folder in one tab used the mode of the other; a file dropped on a tab always used "own files"
 -   FIXED: large remotes with preemptive loading on made the window freeze: its lists of folders were searched from the start for every folder
 -   FIXED: with two schedules for the same task, the list of tasks could lose another task from view

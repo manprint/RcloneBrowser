@@ -2259,7 +2259,10 @@ RemoteWidget::RemoteWidget(IconCache *iconCache, const QString &remote,
   });
 }
 
-RemoteWidget::~RemoteWidget() {}
+RemoteWidget::~RemoteWidget() {
+  // the question about the backend's features (queryBackendFeatures)
+  StopChildProcesses(this);
+}
 
 // The selection writes the path of the selected folder here. While the user
 // types in the field it keeps their text; Esc and Go bring mPathText back.

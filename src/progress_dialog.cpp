@@ -1,5 +1,6 @@
 #include "progress_dialog.h"
 #include "output_redaction.h"
+#include "rclone_process.h"
 #include "utils.h"
 
 ProgressDialog::ProgressDialog(const QString &title, const QString &operation,
@@ -202,13 +203,7 @@ ProgressDialog::~ProgressDialog() {
   // ran) is stopped here, while the dialog is whole: its own destructor would
   // wait for it and deliver finished() to this half-destroyed dialog and to
   // the handlers that use the dialog's other children (Export's file).
-  for (QProcess *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) {
-    p->disconnect();
-    if (p->state() != QProcess::NotRunning) {
-      p->kill();
-      p->waitForFinished(2000);
-    }
-  }
+  StopChildProcesses(this);
 }
 
 void ProgressDialog::expand() { ui.buttonShowOutput->setChecked(true); }

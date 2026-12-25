@@ -164,7 +164,11 @@ DeleteProgressDialog::DeleteProgressDialog(const QList<QStringList> &pDataList,
   deleteProcessor();
 }
 
-DeleteProgressDialog::~DeleteProgressDialog() {}
+DeleteProgressDialog::~DeleteProgressDialog() {
+  StopChildProcesses(this);
+  // the ones stopped here did not count themselves out
+  global.rcloneLsProcessCount -= mDeletingProcessesCount;
+}
 
 void DeleteProgressDialog::closeEvent(QCloseEvent *ev) {
 
